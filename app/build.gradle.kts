@@ -25,7 +25,7 @@ android {
         targetSdk = 34
         // Always increases with every build (minutes since 1970), as required for updates.
         versionCode = (System.currentTimeMillis() / 60000L).toInt()
-        versionName = "1.1.1"
+        versionName = "2.0.0"
     }
     // Release signing key comes from environment variables (GitHub Secrets) - it is NEVER stored in the repo.
     val releaseKeystore = System.getenv("KEYSTORE_FILE")?.let { file(it) }?.takeIf { it.exists() }

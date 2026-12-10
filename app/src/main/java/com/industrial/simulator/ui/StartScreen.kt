@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.background
 import androidx.compose.ui.res.painterResource
 import com.industrial.simulator.R
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -41,66 +42,63 @@ fun StartScreen(
     var showNew by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var showSamples by remember { mutableStateOf(false) }
+    var showParts by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
 
-    Box(Modifier.fillMaxSize()) {
-    CircuitBackground(Modifier.fillMaxSize())
-    Column(
-        Modifier.fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 28.dp, end = 28.dp, top = 24.dp, bottom = 56.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    if (showParts) {
+        androidx.activity.compose.BackHandler { showParts = false }
+        PartsScreen { showParts = false }
+        return
+    }
+
+    LazyColumn(
+        Modifier.fillMaxSize().background(Color(0xFFF2F5F8)),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Spacer(Modifier.height(36.dp))
-        Image(painterResource(R.drawable.logo), null, Modifier.size(120.dp))
-        Spacer(Modifier.height(18.dp))
-        Text(AppInfo.NAME, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(14.dp))
-        Text("طراحی و شبیه‌سازی مدارهای برق صنعتی", color = Color(0xFFB4C3DA), fontSize = 15.sp, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(30.dp))
-        Button(
-            onClick = { showNew = true },
-            modifier = Modifier.fillMaxWidth().height(56.dp).shadow(14.dp, CircleShape, ambientColor = Amber, spotColor = Amber),
-            shape = CircleShape,
-            colors = ButtonDefaults.buttonColors(containerColor = Amber, contentColor = Color(0xFF1B1B1B)),
-        ) {
-            Icon(Icons.Filled.Add, null); Spacer(Modifier.width(10.dp)); Text("پروژه جدید", fontSize = 17.sp, fontWeight = FontWeight.Bold)
-        }
-        Spacer(Modifier.height(14.dp))
-        PillButton(onOpen, Icons.Filled.FolderOpen, "باز کردن پروژه", Color(0xFF4FA8E8))
-        Spacer(Modifier.height(14.dp))
-        PillButton({ showSamples = true }, Icons.Filled.Description, "پروژه‌های نمونه", Color(0xFF9FB4D6))
-        Spacer(Modifier.height(18.dp))
-        Row(Modifier.fillMaxWidth().clickable { showAbout = true }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f).height(1.dp).background(Brush.horizontalGradient(listOf(Color.Transparent, Color(0x55FFFFFF)))))
-            Icon(Icons.Filled.Info, null, tint = Color.White, modifier = Modifier.padding(start = 14.dp).size(22.dp))
-            Text("درباره برنامه", color = Color(0xFFD5E0F2), fontSize = 14.sp, modifier = Modifier.padding(start = 8.dp, end = 14.dp))
-            Box(Modifier.weight(1f).height(1.dp).background(Brush.horizontalGradient(listOf(Color(0x55FFFFFF), Color.Transparent))))
-        }
-        Spacer(Modifier.height(16.dp))
-        if (recents.isNotEmpty()) {
-            Text("پروژه‌های اخیر", color = Color(0xFFB0BEC5), modifier = Modifier.align(Alignment.Start))
-            Spacer(Modifier.height(6.dp))
-            recents.forEach { r ->
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = 3.dp)
-                        .background(Color(0x22FFFFFF), androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
-                        .clickable { onOpenRecent(r) }.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Filled.Description, null, tint = Amber)
-                    Spacer(Modifier.width(10.dp))
-                    Text(r.name, color = Color.White)
+        item {
+            Row(
+                Modifier.fillMaxWidth()
+                    .background(Brush.linearGradient(listOf(Color(0xFF135D8C), Color(0xFF0B3550))), RoundedCornerShape(24.dp))
+                    .padding(20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Image(painterResource(R.drawable.logo), null, Modifier.size(72.dp))
+                Spacer(Modifier.width(16.dp))
+                Column {
+                    Text(AppInfo.NAME, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                    Text("آزمایشگاه آموزشی تابلوهای برق صنعتی", color = Color(0xFFD5E6F2), fontSize = 14.sp)
                 }
             }
         }
-    }
-    Text(AppInfo.COPYRIGHT, color = Color(0xFF8DA2C4), fontSize = 12.sp,
-        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp))
+        item { HomeCard(Icons.Filled.School, "شناخت قطعات", "تصویر، کاربرد و ترمینال‌ها", Color(0xFF2E7D32)) { showParts = true } }
+        item { HomeCard(Icons.Filled.Add, "طراحی و شبیه‌سازی", "ساخت مدار فرمان و قدرت", Color(0xFFE67E00)) { showNew = true } }
+        item { HomeCard(Icons.Filled.Description, "پروژه‌های آموزشی", "مدارهای آمادهٔ راه‌اندازی موتور", Color(0xFF135D8C)) { showSamples = true } }
+        item { HomeCard(Icons.Filled.FolderOpen, "باز کردن پروژه", "ادامهٔ کار ذخیره‌شده", Color(0xFF546E7A), onOpen) }
+        if (recents.isNotEmpty()) {
+            item { Text("پروژه‌های اخیر", fontWeight = FontWeight.Bold, color = Color(0xFF37474F)) }
+            items(recents) { r -> HomeCard(Icons.Filled.Description, r.name, "پروژهٔ اخیر", Color(0xFF78909C)) { onOpenRecent(r) } }
+        }
+        item { TextButton({ showAbout = true }, Modifier.fillMaxWidth()) { Text("درباره برنامه") } }
     }
 
     if (showNew) NewProjectDialog({ showNew = false }) { n, m -> showNew = false; onNew(n, m) }
     if (showAbout) AboutDialog { showAbout = false }
     if (showSamples) SampleDialog({ showSamples = false }) { showSamples = false; onSample(it) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeCard(icon: ImageVector, title: String, desc: String, tint: Color, onClick: () -> Unit) {
+    Card(onClick, Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+        Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(34.dp))
+            Spacer(Modifier.width(16.dp))
+            Column {
+                Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1C2B36))
+                Text(desc, fontSize = 13.sp, color = Color(0xFF607D8B))
+            }
+        }
+    }
 }
 
 @Composable
