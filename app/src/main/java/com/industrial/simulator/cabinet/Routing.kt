@@ -107,7 +107,20 @@ private fun simplify(path: List<P>): List<P> {
 
 /** All wires, laid side by side (touching) inside the ducts they share. Null = no duct route. */
 fun Cabinet.layout(): List<List<P>?> {
-    val paths = allWires().map { w -> route(w.a, w.at, w.b, w.bt)?.let { simplify(it) } }
+    // wires between two panels leave through a gland, run outside, and enter through the other gland
+    fun path(w: Link): List<P>? {
+        val pa = panelOf((point(w.a, w.at) ?: return null).x)
+        val pb = panelOf((point(w.b, w.bt) ?: return null).x)
+        if (pa == pb) return route(w.a, w.at, w.b, w.bt)
+        fun gland(p: Int) = items.firstOrNull { it.kind == Kind.GLAND && panelOf(it.x.toFloat()) == p && it.y > 0 }
+        val ga = gland(pa) ?: return null
+        val gb = gland(pb) ?: return null
+        val first = route(w.a, w.at, ga.id, "link") ?: return null
+        val last = route(gb.id, "link", w.b, w.bt) ?: return null
+        val low = height + 90f
+        return first + P(first.last().x, low) + P(last.first().x, low) + last
+    }
+    val paths = allWires().map { w -> path(w)?.let { simplify(it) } }
     fun key(m: P, n: P) = if (m.y == n.y) true to m.y else false to m.x
     val lanes = HashMap<Pair<Boolean, Float>, MutableList<Int>>()
     paths.forEachIndexed { i, p ->

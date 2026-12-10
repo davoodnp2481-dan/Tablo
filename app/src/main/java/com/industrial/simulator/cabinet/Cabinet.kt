@@ -44,17 +44,35 @@ data class Item(
 }
 
 @Serializable
-data class Link(val a: Int, val at: String, val b: Int, val bt: String)
+data class Link(val a: Int, val at: String, val b: Int, val bt: String, val color: String? = null)
 
 @Serializable
 data class Cabinet(
     val width: Int = 400, val height: Int = 500, val deviceGap: Int = 0,
     val items: List<Item> = emptyList(), val wires: List<Link> = emptyList(),
+    val panels: Int = 1, val removed: Set<String> = emptySet(),
 ) {
     fun item(id: Int?) = items.firstOrNull { it.id == id }
+    /** Panels stand side by side; items use one shared millimetre coordinate system. */
+    val step get() = width + width / 2
+    fun panelOf(x: Float) = ((x + width / 4) / step).toInt().coerceIn(0, panels - 1)
+    private fun panelOf(i: Item) = panelOf(i.x + i.w / 2f)
+
+    fun addPanel() = copy(panels = panels + 1)
+
+    fun removeLastPanel(): Cabinet {
+        if (panels == 1) return this
+        val gone = items.filter { panelOf(it) == panels - 1 }.fold(this) { c, i -> c.remove(i.id) }
+        return gone.copy(panels = panels - 1)
+    }
+
+    fun removeWire(l: Link) = copy(wires = wires - l, removed = if (l in wires) removed else removed + "${l.a}:${l.at}")
+
+    fun paint(l: Link, color: String) = copy(wires = wires.map { if (it == l) it.copy(color = color) else it })
+
     private val solid get() = items.filter { it.kind != Kind.RAIL && it.kind != Kind.GLAND && it.kind != Kind.AUX }
 
-    fun outside() = items.filter { it.kind != Kind.GLAND && (it.x < 0 || it.y < 0 || it.x + it.w > width || it.y + it.h > height) }.map { it.id }.toSet()
+    fun outside() = items.filter { it.kind != Kind.GLAND && (it.x < panelOf(it) * step || it.y < 0 || it.x + it.w > panelOf(it) * step + width || it.y + it.h > height) }.map { it.id }.toSet()
 
     fun conflicts(): Set<Int> {
         val bad = mutableSetOf<Int>()
@@ -65,15 +83,17 @@ data class Cabinet(
         return bad
     }
 
-    fun occupancy() = solid.sumOf { it.w * it.h } * 100 / (width * height)
+    fun occupancy() = solid.sumOf { it.w * it.h } * 100 / (width * height * panels)
 
     /** Screw position in mm, following the part's rotation. */
     fun point(id: Int, name: String): P? {
         val i = item(id) ?: return null
         if (i.kind == Kind.GLAND) {
+            val inner = if (i.y < 0) (i.y + i.h).toFloat() else i.y.toFloat()
+            if (name == "link") return P(i.x + i.w / 2f, inner)
             val k = cores(i).indexOf(name)
             if (k < 0) return null
-            return P(i.x + i.w * (k + 1f) / (cores(i).size + 1), if (i.y < 0) (i.y + i.h).toFloat() else i.y.toFloat())
+            return P(i.x + i.w * (k + 1f) / (cores(i).size + 1), inner)
         }
         var (fx, fy) = i.kind.terminals.firstOrNull { it.first == name }?.second ?: return null
         if (i.flipped) { fx = 1 - fx; fy = 1 - fy }
@@ -94,7 +114,7 @@ data class Cabinet(
     fun allWires(): List<Link> {
         val out = wires.toMutableList()
         for (g in items.filter { it.kind == Kind.GLAND }) for ((core, bar) in listOf("N" to Kind.NBAR, "PE" to Kind.EBAR)) {
-            if (core !in cores(g) || out.any { (it.a == g.id && it.at == core) || (it.b == g.id && it.bt == core) }) continue
+            if (core !in cores(g) || "${g.id}:$core" in removed || out.any { (it.a == g.id && it.at == core) || (it.b == g.id && it.bt == core) }) continue
             val free = items.filter { it.kind == bar }.flatMap { b -> names(b).map { b.id to it } }
                 .firstOrNull { (id, n) -> out.none { (it.a == id && it.at == n) || (it.b == id && it.bt == n) } } ?: continue
             out += Link(g.id, core, free.first, free.second)
@@ -114,14 +134,17 @@ data class Cabinet(
     /** Keeps plugged-in accessories on their contactor. */
     private fun follow() = copy(items = items.map {
         val c = item(it.host) ?: return@map it
-        val top = if (it.kind == Kind.THERMAL) 72 else 23
+        val top = if (it.kind == Kind.THERMAL) 64 else 23
         it.copy(x = c.x + (c.w - it.kind.w) / 2, y = c.y + top, vertical = false)
     })
 
-    private fun glandAt(g: Item, x: Int, y: Int) =
-        g.copy(x = x.coerceIn(0, width - g.kind.w), y = if (y < height / 2) -32 else height - 4)
+    private fun glandAt(g: Item, x: Int, y: Int): Item {
+        val left = panelOf(x.toFloat()) * step
+        return g.copy(x = x.coerceIn(left, left + width - g.kind.w), y = if (y < height / 2) -32 else height - 4)
+    }
 
-    fun add(kind: Kind, preferred: Int? = null): Cabinet {
+    fun add(kind: Kind, preferred: Int? = null, panel: Int = 0): Cabinet {
+        val left = panel * step
         val id = (items.maxOfOrNull { it.id } ?: 0) + 1
         val n = items.count { it.kind == kind }
         if (kind.isAccessory) {
@@ -130,9 +153,9 @@ data class Cabinet(
             return copy(items = items + Item(id, kind, 0, 0, host = c.id), wires = if (kind != Kind.THERMAL) wires else
                 wires.filterNot { (it.a == c.id && it.at in listOf("2", "4", "6")) || (it.b == c.id && it.bt in listOf("2", "4", "6")) }).follow()
         }
-        if (kind == Kind.GLAND) return copy(items = items + glandAt(Item(id, kind, 0, 0), 60 + 50 * n, height))
-        if (!kind.isDevice) return copy(items = items + Item(id, kind, 30, 40 + 120 * n, minOf(kind.w, width - 60)))
-        for (r in items.filter { it.kind == Kind.RAIL }.sortedBy { it.id != preferred }) {
+        if (kind == Kind.GLAND) return copy(items = items + glandAt(Item(id, kind, 0, 0), left + 60 + 40 * (n % 7), height))
+        if (!kind.isDevice) return copy(items = items + Item(id, kind, left + 30, 40 + 120 * items.count { it.kind == kind && panelOf(it) == panel }, minOf(kind.w, width - 60)))
+        for (r in items.filter { it.kind == Kind.RAIL }.filter { panelOf(it) == panel || it.id == preferred }.sortedBy { it.id != preferred }) {
             val start = if (r.vertical) r.y else r.x
             for (p in start..(start + r.length - kind.w)) {
                 val d = mount(Item(id, kind, 0, 0), r, p)
@@ -214,7 +237,9 @@ data class Cabinet(
         }
         return links.map { l ->
             val tags = net[find("${l.a}:${l.at}")].orEmpty()
-            listOf("pe", "blue", "brown", "black", "grey").firstOrNull { it in tags } ?: "red"
+            // neutral and earth colours are fixed; the user may repaint phase and control wires
+            listOf("pe", "blue").firstOrNull { it in tags } ?: l.color
+                ?: listOf("brown", "black", "grey").firstOrNull { it in tags } ?: "red"
         }
     }
 }

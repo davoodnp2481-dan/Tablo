@@ -11,6 +11,9 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import com.industrial.simulator.components.ComponentRegistry
 import com.industrial.simulator.editor.RealisticAssets
 import com.industrial.simulator.editor.drawRealistic
@@ -55,6 +58,7 @@ fun CabinetScreen(onBack: () -> Unit) {
     var zoom by remember { mutableStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     var view by remember { mutableStateOf(IntSize.Zero) }
+    var picked by remember { mutableStateOf<Link?>(null) }
     var settings by remember { mutableStateOf(false) }
     LaunchedEffect(cab) { prefs.edit().putString("c3", Json.encodeToString(cab)).apply() }
     val box = ImageBitmap.imageResource(R.drawable.cab_box)
@@ -66,33 +70,35 @@ fun CabinetScreen(onBack: () -> Unit) {
     } }
 
     // the mounting plate inside the enclosure picture spans x 195..1043, y 156..1087 px
-    fun pxPerMm() = minOf(view.width / (cab.width * box.width / 848f), view.height / (cab.height * box.height / 931f)) * zoom
+    fun total() = cab.width + (cab.panels - 1) * cab.step
+    fun pxPerMm() = minOf(view.width / (total() + cab.width * (box.width / 848f - 1)), view.height / (cab.height * box.height / 931f)) * zoom
     fun origin(): Offset {
         val s = pxPerMm()
-        return Offset((view.width - cab.width * s) / 2, (view.height - cab.height * s) / 2) + pan
+        return Offset((view.width - total() * s) / 2, (view.height - cab.height * s) / 2) + pan
     }
     fun toMm(p: Offset) = (p - origin()) / pxPerMm()
     fun hit(p: Offset): Item? {
         val m = toMm(p)
         return cab.items.filter { m.x >= it.x && m.x <= it.x + it.w && m.y >= it.y && m.y <= it.y + it.h }
-            .maxByOrNull { if (it.kind == Kind.AUX) 4 else if (it.kind == Kind.DUCT) 0 else if (it.kind == Kind.RAIL) 1 else 3 }
+            .maxByOrNull { if (it.kind == Kind.AUX) 5 else if (it.kind == Kind.CONTACTOR) 4 else if (it.kind == Kind.DUCT) 0 else if (it.kind == Kind.RAIL) 1 else 3 }
     }
 
     fun pin(p: Offset): Pair<Int, String>? {
         val m = toMm(p)
         return cab.items.flatMap { i -> cab.names(i).map { i.id to it } }
             .mapNotNull { k -> cab.point(k.first, k.second)?.let { k to kotlin.math.hypot(it.x - m.x, it.y - m.y) } }
-            .filter { it.second < 5f }.minByOrNull { it.second }?.first
+            .filter { it.second < maxOf(5f, 20f / pxPerMm()) }.minByOrNull { it.second }?.first
     }
 
     Column(Modifier.fillMaxSize().background(Color(0xFFF2F5F8))) {
         Row(Modifier.horizontalScroll(rememberScrollState())) {
             TextButton(onBack) { Text("بازگشت") }
             TextButton({ settings = true }) { Text("تنظیمات") }
+            TextButton({ cab = cab.addPanel(); zoom = 1f; pan = Offset.Zero }) { Text("تابلوی جدید") }
             TextButton({ zoom = 1f; pan = Offset.Zero }) { Text("نمای کامل") }
             Kind.values().forEach { k ->
                 OutlinedButton({
-                    val next = cab.add(k, cab.item(sel)?.let { it.rail ?: it.id })
+                    val next = cab.add(k, cab.item(sel)?.let { it.rail ?: it.id }, cab.panelOf(toMm(Offset(view.width / 2f, view.height / 2f)).x))
                     if (next == cab) Toast.makeText(context, if (k.isAccessory) "ابتدا کنتاکتور آزاد روی ریل افقی بگذارید" else "ابتدا ریلی با جای خالی اضافه کنید", Toast.LENGTH_SHORT).show()
                     else { cab = next; sel = next.items.last().id }
                 }, Modifier.padding(end = 6.dp)) { Text(k.title) }
@@ -105,6 +111,13 @@ fun CabinetScreen(onBack: () -> Unit) {
             else "اشغال ${cab.occupancy()}٪ ، تداخل ${cab.conflicts().size} ، بیرون ${cab.outside().size} ، سیم بدون مسیر داکت $missing",
             Modifier.padding(horizontal = 12.dp), fontSize = 13.sp,
         )
+        val wire = picked
+        if (wire != null) Row(Modifier.horizontalScroll(rememberScrollState())) {
+            TextButton({ cab = cab.removeWire(wire); picked = null }) { Text("حذف سیم") }
+            if (wire in cab.wires) listOf("brown" to "قهوه‌ای", "black" to "مشکی", "grey" to "خاکستری", "red" to "قرمز").forEach { (c, title) ->
+                TextButton({ cab = cab.paint(wire, c); picked = wire.copy(color = c) }) { Text(title) }
+            }
+        }
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().onSizeChanged { view = it }) {
                 Canvas(Modifier.fillMaxSize().pointerInput(Unit) {
@@ -141,9 +154,20 @@ fun CabinetScreen(onBack: () -> Unit) {
                                 if (from == null) wireFrom = to
                                 else { cab = cab.connect(from.first, from.second, to.first, to.second); wireFrom = null }
                                 sel = null
+                                picked = null
                             } else {
                                 wireFrom = null
-                                sel = target?.id
+                                val m = toMm(down.position)
+                                val links = cab.allWires()
+                                val near = cab.layout().indexOfFirst { p ->
+                                    p != null && p.zipWithNext().any { (a, b) ->
+                                        val x = m.x.coerceIn(minOf(a.x, b.x), maxOf(a.x, b.x))
+                                        val y = m.y.coerceIn(minOf(a.y, b.y), maxOf(a.y, b.y))
+                                        kotlin.math.hypot(x - m.x, y - m.y) < maxOf(2f, 12f / pxPerMm())
+                                    }
+                                }
+                                picked = links.getOrNull(near)
+                                sel = if (picked == null) target?.id else null
                             }
                         }
                     }
@@ -153,17 +177,41 @@ fun CabinetScreen(onBack: () -> Unit) {
                     withTransform({ translate(o.x, o.y); scale(pxPerMm() / u, pxPerMm() / u, Offset.Zero) }) {
                         val kx = cab.width * u / 848f
                         val ky = cab.height * u / 931f
-                        drawImage(box, dstOffset = IntOffset((-195 * kx).toInt(), (-156 * ky).toInt()),
-                            dstSize = IntSize((box.width * kx).toInt(), (box.height * ky).toInt()))
+                        repeat(cab.panels) { n ->
+                            drawImage(box, dstOffset = IntOffset((n * cab.step * u - 195 * kx).toInt(), (-156 * ky).toInt()),
+                                dstSize = IntSize((box.width * kx).toInt(), (box.height * ky).toInt()))
+                        }
                         val bad = cab.conflicts() + cab.outside()
                         fun picture(name: String, cx: Float, cy: Float, w: Float, h: Float, angle: Float) =
                             withTransform({ translate(cx * u, cy * u); rotate(angle, Offset.Zero) }) {
                                 drawImage(pictures.getValue(name), dstOffset = IntOffset((-w * u / 2).toInt(), (-h * u / 2).toInt()), dstSize = IntSize((w * u).toInt(), (h * u).toInt()))
                             }
-                        fun layer(k: Kind) = when (k) { Kind.DUCT -> 0; Kind.RAIL -> 1; Kind.AUX -> 3; else -> 2 }
+                        fun layer(k: Kind) = when (k) { Kind.DUCT -> 0; Kind.RAIL -> 1; Kind.NBAR, Kind.EBAR -> 2; Kind.THERMAL -> 4; Kind.AUX -> 6; Kind.GLAND -> 7; else -> 5 }
                         var opened = false
+                        var wired = false
+                        fun wires() {
+                            wired = true
+                            if (!opened) { openJoints(cab, u); opened = true }
+                            val links = cab.allWires()
+                            val colors = cab.colors(links)
+                            paths.forEachIndexed { n, found ->
+                                if (n >= links.size) return@forEachIndexed
+                                // without a duct route the connection is still shown, dashed
+                                val p = found ?: listOfNotNull(cab.point(links[n].a, links[n].at), cab.point(links[n].b, links[n].bt))
+                                if (p.size < 2) return@forEachIndexed
+                                val shape = rounded(p, u)
+                                val dash = if (found == null) PathEffect.dashPathEffect(floatArrayOf(40f, 40f)) else null
+                                fun line(color: Color, wide: Float) = drawPath(shape, color, style = Stroke(wide, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = dash))
+                                if (links[n] == picked) line(Color(0xFFFF9800), 48f)
+                                val (edge, main, shine) = insulation(colors[n])
+                                line(edge, 23f)
+                                line(main, 18f)
+                                line(shine, if (colors[n] == "pe") 8f else 4f)
+                            }
+                        }
                         cab.items.sortedBy { layer(it.kind) }.forEach { i ->
                             if (!opened && i.kind != Kind.DUCT) { openJoints(cab, u); opened = true }
+                            if (!wired && layer(i.kind) > 2) wires()
                             val at = Offset(i.x * u * 1f, i.y * u * 1f)
                             val sz = Size(i.w * u * 1f, i.h * u * 1f)
                             val cx = i.x + i.w / 2f
@@ -188,6 +236,9 @@ fun CabinetScreen(onBack: () -> Unit) {
                                 }
                                 i.kind == Kind.GLAND -> {
                                     val out = if (i.y < 0) -1f else 1f
+                                    // punched hole in the enclosure wall
+                                    drawOval(Color(0xFF90979D), Offset((cx - 18) * u, (cy - 11) * u), Size(36f * u, 22f * u))
+                                    drawOval(Color(0xFF111315), Offset((cx - 15) * u, (cy - 8) * u), Size(30f * u, 16f * u))
                                     if (i.cable > 0) picture("cable${i.cable}", cx, cy + out * 40, 60f, 24f, -90f * out)
                                     picture("gland", cx, cy, 36f, 24f, 90f * out)
                                 }
@@ -201,23 +252,7 @@ fun CabinetScreen(onBack: () -> Unit) {
                             if (i.id in bad && i.kind != Kind.DUCT) drawRect(Color(0x66E53935), at, sz)
                             if (i.id == sel) drawRect(Color(0xFFE67E00), at, sz, style = Stroke(20f))
                         }
-                        if (!opened) openJoints(cab, u)
-                        val colors = cab.colors(cab.allWires())
-                        paths.forEachIndexed { n, p ->
-                            if (p == null || p.size < 2 || n >= colors.size) return@forEachIndexed
-                            val img = pictures.getValue("w_" + colors[n])
-                            p.zipWithNext().forEach { (m, q) ->
-                                val len = kotlin.math.hypot(q.x - m.x, q.y - m.y)
-                                val deg = Math.toDegrees(kotlin.math.atan2(q.y - m.y, q.x - m.x).toDouble()).toFloat()
-                                withTransform({ translate(m.x * u, m.y * u); rotate(deg, Offset.Zero) }) {
-                                    drawImage(img, dstOffset = IntOffset(-11, -11), dstSize = IntSize((len * u).toInt() + 22, 22))
-                                }
-                            }
-                            for ((end, next) in listOf(p.first() to p[1], p.last() to p[p.size - 2])) {
-                                val deg = Math.toDegrees(kotlin.math.atan2(next.y - end.y, next.x - end.x).toDouble()).toFloat()
-                                picture("copper", end.x, end.y, 5f, 2f, deg)
-                            }
-                        }
+                        if (!wired) wires()
                         if (wireFrom != null) cab.items.forEach { i ->
                             cab.names(i).forEach { name ->
                                 cab.point(i.id, name)?.let { drawCircle(if (wireFrom == i.id to name) Color(0xFFE67E00) else Color(0x8800C853), 25f, Offset(it.x * u, it.y * u)) }
@@ -258,6 +293,7 @@ fun CabinetScreen(onBack: () -> Unit) {
         title = { Text("تنظیمات تابلو") },
         text = {
             Column {
+                TextButton({ cab = cab.removeLastPanel(); sel = null; settings = false }) { Text("حذف تابلوی آخر (با قطعاتش)") }
                 Stepper("عرض", cab.width, 50, 200..1200) { cab = cab.copy(width = it) }
                 Stepper("ارتفاع", cab.height, 50, 200..2000) { cab = cab.copy(height = it) }
                 Stepper("فاصلهٔ قطعات", cab.deviceGap, 1, 0..50) { cab = cab.copy(deviceGap = it) }
@@ -266,6 +302,34 @@ fun CabinetScreen(onBack: () -> Unit) {
             }
         },
     )
+}
+
+/** One continuous wire with a small bend radius at every corner. */
+private fun rounded(p: List<P>, u: Int) = Path().apply {
+    moveTo(p[0].x * u, p[0].y * u)
+    for (n in 1 until p.size - 1) {
+        val c = p[n]
+        fun toward(o: P): P {
+            val len = kotlin.math.hypot(o.x - c.x, o.y - c.y)
+            val k = if (len == 0f) 0f else minOf(5f, len / 2) / len
+            return P(c.x + (o.x - c.x) * k, c.y + (o.y - c.y) * k)
+        }
+        val a = toward(p[n - 1])
+        val b = toward(p[n + 1])
+        lineTo(a.x * u, a.y * u)
+        quadraticBezierTo(c.x * u, c.y * u, b.x * u, b.y * u)
+    }
+    lineTo(p.last().x * u, p.last().y * u)
+}
+
+/** Edge, body and highlight (or stripe) colours, matched to the supplied wire photo. */
+private fun insulation(name: String): Triple<Color, Color, Color> = when (name) {
+    "brown" -> Triple(Color(0xFF4A260F), Color(0xFF91501E), Color(0xFFB9773F))
+    "black" -> Triple(Color(0xFF000000), Color(0xFF2B2B2F), Color(0xFF606066))
+    "grey" -> Triple(Color(0xFF5E6166), Color(0xFFA5A8AC), Color(0xFFD6D8DB))
+    "blue" -> Triple(Color(0xFF083A80), Color(0xFF1469E1), Color(0xFF5A9CF5))
+    "pe" -> Triple(Color(0xFF1B5A1E), Color(0xFFFAD700), Color(0xFF1E9632))
+    else -> Triple(Color(0xFF8A0009), Color(0xFFE60A14), Color(0xFFFF5A60))
 }
 
 /** Component art from the animated view, fitted to the footprint (drawing units = 0.1 mm). */
