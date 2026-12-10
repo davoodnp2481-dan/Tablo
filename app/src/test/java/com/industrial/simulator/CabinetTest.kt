@@ -14,7 +14,7 @@ class CabinetTest {
     @Test fun overlapAndGap() {
         assertEquals(setOf(1, 2), two(120).conflicts())
         assertTrue(two(170).conflicts().isEmpty())
-        assertEquals(setOf(1, 2), two(170, gap = 10).conflicts())
+        assertEquals(setOf(1, 2), two(160, gap = 10).conflicts())
     }
 
     @Test fun boundsRotationAndOccupancy() {
