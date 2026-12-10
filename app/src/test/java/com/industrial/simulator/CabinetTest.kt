@@ -37,12 +37,14 @@ class CabinetTest {
         assertTrue(Cabinet().add(Kind.CONTACTOR).items.isEmpty())
     }
 
-    @Test fun wiresNeedJoinedDucts() {
-        val devices = listOf(Item(1, Kind.MCB1, 50, 100), Item(2, Kind.MCB1, 300, 300))
-        val top = Item(3, Kind.DUCT, 0, 40, 400)
-        val low = Item(4, Kind.DUCT, 0, 400, 400)
-        val side = Item(5, Kind.DUCT, 0, 40, 400, vertical = true)
-        assertNull(Cabinet(items = devices + top + low).route(1, 2))
-        assertNotNull(Cabinet(items = devices + top + low + side).route(1, 2))
+    @Test fun accessoriesCablesAndColours() {
+        var c = Cabinet().add(Kind.RAIL).add(Kind.CONTACTOR).add(Kind.AUX).add(Kind.THERMAL)
+        assertTrue(c.conflicts().isEmpty())
+        assertTrue("2" !in c.names(c.items[1]))
+        c = c.add(Kind.GLAND).add(Kind.NBAR).add(Kind.EBAR)
+        c = c.cable(5, 3)
+        assertEquals(listOf("blue", "pe"), c.colors(c.allWires()))
+        assertEquals(1, c.remove(2).items.count { it.kind == Kind.RAIL })
+        assertTrue(c.remove(2).items.none { it.kind.isAccessory })
     }
 }

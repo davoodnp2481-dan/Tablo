@@ -2,66 +2,136 @@ package com.industrial.simulator.cabinet
 
 import kotlinx.serialization.Serializable
 
-/** Sizes in mm. Typical teaching values, not a specific manufacturer's data. */
-enum class Kind(val title: String, val w: Int, val h: Int) {
+/** Sizes in mm. [px] is the picture's crop box and [pins] the screw positions inside the source picture. */
+enum class Kind(val title: String, val w: Int, val h: Int, private val px: String = "0,0,1,1", private val pins: String = "") {
     RAIL("ریل DIN", 300, 35), DUCT("داکت", 300, 40),
-    MCB1("مینیاتوری ۱پل", 30, 85), MCB3("مینیاتوری ۳پل", 80, 85),
-    CONTACTOR("کنتاکتور", 62, 80), THERMAL("بی‌متال", 90, 65),
-    TIMER("تایمر", 74, 80), TERMINAL("ترمینال", 20, 45);
-    val isDevice get() = this != RAIL && this != DUCT
+    MCB1("مینیاتوری ۱پل", 30, 85, "0,0,100,100", "1:50,10 2:50,90"),
+    MCB3("مینیاتوری ۳پل", 80, 85, "0,0,100,100", "1:20,10 3:50,10 5:80,10 2:20,90 4:50,90 6:80,90"),
+    CONTACTOR("کنتاکتور", 54, 80, "188,36,1010,1250", "1:367,293 3:597,293 5:830,293 A1:296,464 13:903,464 A2:294,922 14:904,922 2:367,1115 4:598,1115 6:830,1115"),
+    AUX("کنتاکت کمکی", 36, 40, "172,62,1142,1122", "13:317,368 21:543,368 33:769,368 41:1000,368 14:317,885 22:543,885 34:769,885 42:1000,885"),
+    THERMAL("بی‌متال", 51, 66, "188,18,1090,1190", "97:330,835 98:540,835 95:750,835 96:955,835 2:385,1000 4:637,1000 6:890,1000"),
+    TIMER("تایمر", 74, 80, "0,0,100,100", "A1:25,12 15:75,12 A2:20,88 16:50,88 18:80,88"),
+    TERMINAL("ترمینال", 18, 50, "240,12,787,1520", "a:512,345 b:512,1145"),
+    NBAR("شینه نول", 150, 25, "50,183,2122,531", "N1:333,330 N2:545,330 N3:761,330 N4:976,330 N5:1192,330 N6:1408,330 N7:1624,330 N8:1838,330"),
+    EBAR("شینه ارت", 150, 30, "66,138,2110,545", "PE1:298,336 PE2:492,336 PE3:727,336 PE4:973,336 PE5:1204,336 PE6:1445,336 PE7:1678,336 PE8:1878,336"),
+    GLAND("گلند", 24, 36);
+
+    val isDevice get() = this in listOf(MCB1, MCB3, CONTACTOR, TIMER, TERMINAL)
+    val isAccessory get() = this == AUX || this == THERMAL
+
+    /** Terminal name to position as a fraction of the footprint. */
+    val terminals: List<Pair<String, Pair<Float, Float>>> by lazy {
+        val b = px.split(",").map { it.toFloat() }
+        pins.split(" ").filter { it.isNotEmpty() }.map {
+            val (n, p) = it.split(":")
+            val (x, y) = p.split(",").map { v -> v.toFloat() }
+            n to ((x - b[0]) / (b[2] - b[0]) to (y - b[1]) / (b[3] - b[1]))
+        }
+    }
 }
 
 @Serializable
-data class Item(val id: Int, val kind: Kind, val x: Int, val y: Int, val length: Int = kind.w, val vertical: Boolean = false,
-    val rail: Int? = null, val flipped: Boolean = false) {
-    private val span get() = if (kind.isDevice) kind.w else length
+data class Item(
+    val id: Int, val kind: Kind, val x: Int, val y: Int, val length: Int = kind.w, val vertical: Boolean = false,
+    val rail: Int? = null, val flipped: Boolean = false, val host: Int? = null,
+    /** Gland only: 0 = empty, 1 = single-phase cable, 3 = three-phase cable. */
+    val cable: Int = 0,
+) {
+    private val span get() = if (kind == Kind.RAIL || kind == Kind.DUCT) length else kind.w
     val w get() = if (vertical) kind.h else span
     val h get() = if (vertical) span else kind.h
-    /** True when the two rectangles are closer than [gap] mm. */
     fun near(o: Item, gap: Int) = x < o.x + o.w + gap && o.x < x + w + gap && y < o.y + o.h + gap && o.y < y + h + gap
 }
 
 @Serializable
-data class Link(val a: Int, val b: Int)
+data class Link(val a: Int, val at: String, val b: Int, val bt: String)
 
 @Serializable
 data class Cabinet(
-    val width: Int = 400, val height: Int = 500,
-    val deviceGap: Int = 0, val ductGap: Int = 20,
-    val items: List<Item> = emptyList(),
-    val wires: List<Link> = emptyList(),
+    val width: Int = 400, val height: Int = 500, val deviceGap: Int = 0,
+    val items: List<Item> = emptyList(), val wires: List<Link> = emptyList(),
 ) {
-    fun outside() = items.filter { it.x < 0 || it.y < 0 || it.x + it.w > width || it.y + it.h > height }.map { it.id }.toSet()
+    fun item(id: Int?) = items.firstOrNull { it.id == id }
+    private val solid get() = items.filter { it.kind != Kind.RAIL && it.kind != Kind.GLAND && it.kind != Kind.AUX }
 
-    /** Devices that overlap or are too close to another device or a duct. */
+    fun outside() = items.filter { it.kind != Kind.GLAND && (it.x < 0 || it.y < 0 || it.x + it.w > width || it.y + it.h > height) }.map { it.id }.toSet()
+
     fun conflicts(): Set<Int> {
         val bad = mutableSetOf<Int>()
-        for (a in items.filter { it.kind.isDevice }) for (b in items) {
-            if (a.id == b.id || b.kind == Kind.RAIL) continue
+        for (a in solid.filter { it.kind != Kind.DUCT }) for (b in solid) {
+            if (a.id == b.id || a.host == b.id || b.host == a.id) continue
             if (a.near(b, if (b.kind == Kind.DUCT) 0 else deviceGap)) { bad += a.id; bad += b.id }
         }
         return bad
     }
 
-    /** Share of the mounting plate covered by devices and ducts (percent). */
-    fun occupancy() = items.filter { it.kind != Kind.RAIL }.sumOf { it.w * it.h } * 100 / (width * height)
+    fun occupancy() = solid.sumOf { it.w * it.h } * 100 / (width * height)
 
-    fun item(id: Int?) = items.firstOrNull { it.id == id }
+    /** Screw position in mm, following the part's rotation. */
+    fun point(id: Int, name: String): P? {
+        val i = item(id) ?: return null
+        if (i.kind == Kind.GLAND) {
+            val k = cores(i).indexOf(name)
+            if (k < 0) return null
+            return P(i.x + i.w * (k + 1f) / (cores(i).size + 1), if (i.y < 0) (i.y + i.h).toFloat() else i.y.toFloat())
+        }
+        var (fx, fy) = i.kind.terminals.firstOrNull { it.first == name }?.second ?: return null
+        if (i.flipped) { fx = 1 - fx; fy = 1 - fy }
+        if (i.vertical) { val t = fx; fx = 1 - fy; fy = t }
+        return P(i.x + fx * i.w, i.y + fy * i.h)
+    }
 
-    /** Centres a device on [r] at position [along] (its left/top edge), kept within the rail. */
+    fun cores(g: Item) = when (g.cable) { 3 -> listOf("L1", "L2", "L3", "N", "PE"); 1 -> listOf("L", "N"); else -> emptyList() }
+
+    /** Terminals that can take a wire (contactor outputs are taken when a thermal relay is plugged in). */
+    fun names(i: Item): List<String> {
+        if (i.kind == Kind.GLAND) return cores(i)
+        val plugged = i.kind == Kind.CONTACTOR && items.any { it.host == i.id && it.kind == Kind.THERMAL }
+        return i.kind.terminals.map { it.first }.filter { !(plugged && it in listOf("2", "4", "6")) }
+    }
+
+    /** The user's wires plus neutral and earth cores of every cable, run to the first free bar screw. */
+    fun allWires(): List<Link> {
+        val out = wires.toMutableList()
+        for (g in items.filter { it.kind == Kind.GLAND }) for ((core, bar) in listOf("N" to Kind.NBAR, "PE" to Kind.EBAR)) {
+            if (core !in cores(g) || out.any { (it.a == g.id && it.at == core) || (it.b == g.id && it.bt == core) }) continue
+            val free = items.filter { it.kind == bar }.flatMap { b -> names(b).map { b.id to it } }
+                .firstOrNull { (id, n) -> out.none { (it.a == id && it.at == n) || (it.b == id && it.bt == n) } } ?: continue
+            out += Link(g.id, core, free.first, free.second)
+        }
+        return out
+    }
+
+    fun connect(a: Int, at: String, b: Int, bt: String) =
+        if (a == b && at == bt) this else copy(wires = wires + Link(a, at, b, bt))
+
     private fun mount(d: Item, r: Item, along: Int): Item {
         val m = d.copy(vertical = r.vertical, rail = r.id)
         return if (r.vertical) m.copy(x = r.x + r.w / 2 - m.w / 2, y = along.coerceIn(r.y, maxOf(r.y, r.y + r.h - m.h)))
         else m.copy(x = along.coerceIn(r.x, maxOf(r.x, r.x + r.w - m.w)), y = r.y + r.h / 2 - m.h / 2)
     }
 
-    /** Devices can only be added onto a rail; returns this unchanged when no rail has room. */
+    /** Keeps plugged-in accessories on their contactor. */
+    private fun follow() = copy(items = items.map {
+        val c = item(it.host) ?: return@map it
+        val top = if (it.kind == Kind.THERMAL) 72 else 23
+        it.copy(x = c.x + (c.w - it.kind.w) / 2, y = c.y + top, vertical = false)
+    })
+
+    private fun glandAt(g: Item, x: Int, y: Int) =
+        g.copy(x = x.coerceIn(0, width - g.kind.w), y = if (y < height / 2) -32 else height - 4)
+
     fun add(kind: Kind, preferred: Int? = null): Cabinet {
         val id = (items.maxOfOrNull { it.id } ?: 0) + 1
-        if (!kind.isDevice) {
-            val y = 40 + 120 * items.count { it.kind == kind }
-            return copy(items = items + Item(id, kind, 30, y, minOf(kind.w, width - 60)))
+        val n = items.count { it.kind == kind }
+        if (kind.isAccessory) {
+            val c = items.filter { c -> c.kind == Kind.CONTACTOR && !c.vertical && !c.flipped && items.none { it.host == c.id && it.kind == kind } }
+                .minByOrNull { if (it.id == preferred) 0 else 1 } ?: return this
+            return copy(items = items + Item(id, kind, 0, 0, host = c.id), wires = if (kind != Kind.THERMAL) wires else
+                wires.filterNot { (it.a == c.id && it.at in listOf("2", "4", "6")) || (it.b == c.id && it.bt in listOf("2", "4", "6")) }).follow()
         }
+        if (kind == Kind.GLAND) return copy(items = items + glandAt(Item(id, kind, 0, 0), 60 + 50 * n, height))
+        if (!kind.isDevice) return copy(items = items + Item(id, kind, 30, 40 + 120 * n, minOf(kind.w, width - 60)))
         for (r in items.filter { it.kind == Kind.RAIL }.sortedBy { it.id != preferred }) {
             val start = if (r.vertical) r.y else r.x
             for (p in start..(start + r.length - kind.w)) {
@@ -72,32 +142,32 @@ data class Cabinet(
         return this
     }
 
-    /** Moves an item to (x, y). A device slides along its rail and jumps to another rail only within 30 mm of it. */
     fun move(id: Int, x: Int, y: Int): Cabinet {
         val i = item(id) ?: return this
-        if (i.kind.isDevice) {
-            val cx = x + i.w / 2
-            val cy = y + i.h / 2
-            val r = items.firstOrNull {
-                it.kind == Kind.RAIL && it.id != i.rail && cx in it.x - 30..it.x + it.w + 30 && cy in it.y - 12..it.y + it.h + 12
-            } ?: item(i.rail) ?: return this
-            val m = mount(i, r, if (r.vertical) y else x)
-            return copy(items = items.map { if (it.id == id) m else it })
-        }
-        return replace(i.copy(x = x, y = y))
+        if (i.kind.isAccessory) return this
+        if (i.kind == Kind.GLAND) return replace(glandAt(i, x, y))
+        if (!i.kind.isDevice) return replace(i.copy(x = x, y = y))
+        val cx = x + i.w / 2
+        val cy = y + i.h / 2
+        val r = items.firstOrNull {
+            it.kind == Kind.RAIL && it.id != i.rail && cx in it.x - 30..it.x + it.w + 30 && cy in it.y - 12..it.y + it.h + 12
+        } ?: item(i.rail) ?: return this
+        val m = mount(i, r, if (r.vertical) y else x)
+        return copy(items = items.map { if (it.id == id) m else it }).follow()
     }
 
-    /** Replaces a rail or duct; devices mounted on a rail follow it. */
     private fun replace(n: Item): Cabinet {
         val old = item(n.id) ?: return this
         return copy(items = items.map {
             when {
                 it.id == n.id -> n
-                it.rail == n.id -> mount(it, n, if (n.vertical) n.y + (if (old.vertical) it.y - old.y else it.x - old.x)
-                    else n.x + (if (old.vertical) it.y - old.y else it.x - old.x))
+                it.rail == n.id -> {
+                    val off = if (old.vertical) it.y - old.y else it.x - old.x
+                    mount(it, n, (if (n.vertical) n.y else n.x) + off)
+                }
                 else -> it
             }
-        })
+        }).follow()
     }
 
     fun rotate(id: Int): Cabinet {
@@ -111,7 +181,40 @@ data class Cabinet(
         return replace(i.copy(length = (i.length + delta).coerceIn(50, 2000)))
     }
 
-    fun remove(id: Int) = copy(
-        items = items.filter { it.id != id && it.rail != id },
-    ).let { c -> c.copy(wires = c.wires.filter { c.item(it.a) != null && c.item(it.b) != null }) }
+    fun cable(id: Int, phases: Int) = copy(items = items.map { if (it.id == id) it.copy(cable = phases) else it }, wires = cut(id).wires)
+
+    fun cut(id: Int) = copy(wires = wires.filter { it.a != id && it.b != id })
+
+    fun remove(id: Int): Cabinet {
+        val gone = items.filter { it.id == id || it.rail == id }.map { it.id }.toSet()
+        val all = gone + items.filter { it.host in gone }.map { it.id }
+        return copy(items = items.filter { it.id !in all }, wires = wires.filter { it.a !in all && it.b !in all })
+    }
+
+    /** Insulation colour of each wire: blue neutral, green-yellow earth, phase colours, red for control. */
+    fun colors(links: List<Link>): List<String> {
+        val parent = HashMap<String, String>()
+        fun find(k: String): String = parent[k]?.let { find(it) } ?: k
+        fun join(a: String, b: String) { val x = find(a); val y = find(b); if (x != y) parent[x] = y }
+        links.forEach { join("${it.a}:${it.at}", "${it.b}:${it.bt}") }
+        items.filter { it.kind == Kind.TERMINAL }.forEach { join("${it.id}:a", "${it.id}:b") }
+        val net = HashMap<String, MutableSet<String>>()
+        links.forEach { l ->
+            for ((id, n) in listOf(l.a to l.at, l.b to l.bt)) {
+                val k = item(id)?.kind ?: continue
+                val tag = when {
+                    k == Kind.NBAR || (k == Kind.GLAND && n == "N") -> "blue"
+                    k == Kind.EBAR || (k == Kind.GLAND && n == "PE") -> "pe"
+                    k == Kind.GLAND -> mapOf("L" to "brown", "L1" to "brown", "L2" to "black", "L3" to "grey")[n]
+                    k in listOf(Kind.MCB1, Kind.MCB3, Kind.CONTACTOR, Kind.THERMAL) -> mapOf("1" to "brown", "2" to "brown", "3" to "black", "4" to "black", "5" to "grey", "6" to "grey")[n]
+                    else -> null
+                } ?: continue
+                net.getOrPut(find("$id:$n")) { mutableSetOf() }.add(tag)
+            }
+        }
+        return links.map { l ->
+            val tags = net[find("${l.a}:${l.at}")].orEmpty()
+            listOf("pe", "blue", "brown", "black", "grey").firstOrNull { it in tags } ?: "red"
+        }
+    }
 }

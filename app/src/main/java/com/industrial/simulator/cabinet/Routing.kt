@@ -11,13 +11,14 @@ private fun Item.end() = if (vertical) P(x + w / 2f, (y + h).toFloat()) else P((
  * Wire path from device [a] to [b]: a short lead leaving each device at right angles to its rail (never
  * crossing another rail), then duct centre lines only. [fa], [fb] place the terminal along the device.
  */
-fun Cabinet.route(a: Int, b: Int, fa: Float = 0.5f, fb: Float = 0.5f): List<P>? {
+fun Cabinet.route(a: Int, at: String, b: Int, bt: String): List<P>? {
     val ducts = items.filter { it.kind == Kind.DUCT }
     val on = ducts.map { mutableListOf(it.start(), it.end()) }
-    fun enter(id: Int, f: Float): Pair<P, P>? {
+    fun enter(id: Int, name: String): Pair<P, P>? {
         val d = item(id) ?: return null
-        val t = if (d.vertical) d.y + d.h * f else d.x + d.w * f
-        val mid = if (d.vertical) d.x + d.w / 2f else d.y + d.h / 2f
+        val pin = point(id, name) ?: return null
+        val t = if (d.vertical) pin.y else pin.x
+        val mid = if (d.vertical) pin.x else pin.y
         var best: Triple<Int, P, P>? = null
         var dist = Float.MAX_VALUE
         ducts.forEachIndexed { i, u ->
@@ -26,26 +27,26 @@ fun Cabinet.route(a: Int, b: Int, fa: Float = 0.5f, fb: Float = 0.5f): List<P>? 
             val e = u.end()
             if (if (d.vertical) t !in s.y..e.y else t !in s.x..e.x) return@forEachIndexed
             val line = if (d.vertical) s.x else s.y
-            val edge = if (d.vertical) (if (line < mid) d.x else d.x + d.w) else (if (line < mid) d.y else d.y + d.h)
-            val lo = minOf(line, edge.toFloat())
-            val hi = maxOf(line, edge.toFloat())
+            val edge = mid
+            val lo = minOf(line, edge)
+            val hi = maxOf(line, edge)
             val blocked = items.any { o ->
-                o.kind == Kind.RAIL && o.id != d.rail &&
+                o.kind == Kind.RAIL && o.id != d.rail && o.id != item(d.host)?.rail &&
                     if (d.vertical) t > o.y && t < o.y + o.h && lo < o.x + o.w && hi > o.x
                     else t > o.x && t < o.x + o.w && lo < o.y + o.h && hi > o.y
             }
             val l = kotlin.math.abs(line - mid)
             if (!blocked && l < dist) {
                 dist = l
-                best = if (d.vertical) Triple(i, P(edge.toFloat(), t), P(line, t)) else Triple(i, P(t, edge.toFloat()), P(t, line))
+                best = if (d.vertical) Triple(i, P(edge, t), P(line, t)) else Triple(i, P(t, edge), P(t, line))
             }
         }
         val (i, from, q) = best ?: return null
         on[i].add(q)
         return from to q
     }
-    val (ca, qa) = enter(a, fa) ?: return null
-    val (cb, qb) = enter(b, fb) ?: return null
+    val (ca, qa) = enter(a, at) ?: return null
+    val (cb, qb) = enter(b, bt) ?: return null
     // ducts of the same direction joined end to end
     ducts.forEachIndexed { i, m ->
         ducts.forEachIndexed { j, n ->
@@ -106,13 +107,7 @@ private fun simplify(path: List<P>): List<P> {
 
 /** All wires, laid side by side (touching) inside the ducts they share. Null = no duct route. */
 fun Cabinet.layout(): List<List<P>?> {
-    val used = HashMap<Int, Int>()
-    fun terminal(id: Int): Float {
-        val k = used.getOrDefault(id, 0)
-        used[id] = k + 1
-        return (k + 1f) / (wires.count { it.a == id || it.b == id } + 1)
-    }
-    val paths = wires.map { w -> route(w.a, w.b, terminal(w.a), terminal(w.b))?.let { simplify(it) } }
+    val paths = allWires().map { w -> route(w.a, w.at, w.b, w.bt)?.let { simplify(it) } }
     fun key(m: P, n: P) = if (m.y == n.y) true to m.y else false to m.x
     val lanes = HashMap<Pair<Boolean, Float>, MutableList<Int>>()
     paths.forEachIndexed { i, p ->
