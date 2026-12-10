@@ -10,6 +10,10 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
+import com.industrial.simulator.components.ComponentRegistry
+import com.industrial.simulator.editor.RealisticAssets
+import com.industrial.simulator.editor.drawRealistic
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.layout.onSizeChanged
@@ -84,7 +88,8 @@ fun CabinetScreen(onBack: () -> Unit) {
                 }, Modifier.padding(end = 6.dp)) { Text(k.title) }
             }
         }
-        val missing = cab.wires.count { cab.route(it.a, it.b) == null }
+        val paths = remember(cab) { cab.layout() }
+        val missing = paths.count { it == null }
         Text(
             if (wireFrom != null) "قطعهٔ دوم را لمس کنید"
             else "اشغال ${cab.occupancy()}٪ ، تداخل ${cab.conflicts().size} ، بیرون ${cab.outside().size} ، سیم بدون مسیر داکت $missing",
@@ -137,16 +142,19 @@ fun CabinetScreen(onBack: () -> Unit) {
                         drawImage(box, dstOffset = IntOffset((-195 * kx).toInt(), (-156 * ky).toInt()),
                             dstSize = IntSize((box.width * kx).toInt(), (box.height * ky).toInt()))
                         val bad = cab.conflicts() + cab.outside()
-                        cab.items.sortedBy { if (it.kind == Kind.DUCT) 0 else if (it.kind == Kind.RAIL) 1 else 2 }.forEach { i ->
+                        val order = cab.items.sortedBy { if (it.kind == Kind.DUCT) 0 else if (it.kind == Kind.RAIL) 1 else 2 }
+                        var opened = false
+                        order.forEach { i ->
+                            if (!opened && i.kind != Kind.DUCT) { openJoints(cab, u); opened = true }
                             val at = Offset(i.x * u * 1f, i.y * u * 1f)
                             val sz = Size(i.w * u * 1f, i.h * u * 1f)
                             if (i.kind.isDevice) {
-                                drawRect(if (i.id in bad) Color(0xFFE57373) else Color.White, at, sz)
-                                drawRect(Color(0xFF263238), at, sz, style = Stroke(8f))
-                                // the dark strip marks the line-side (top) terminals
-                                val strip = Size(sz.width, 70f)
-                                drawRect(Color(0xFF546E7A), if (i.flipped) at + Offset(0f, sz.height - 70f) else at, strip)
-                                if (i.w >= 40) drawText(measurer, i.kind.title, at + Offset(20f, sz.height / 2), TextStyle(fontSize = (70f / (density * fontScale)).sp, color = Color.Black), size = Size(sz.width - 20f, 120f))
+                                withTransform({
+                                    translate(at.x + sz.width / 2, at.y + sz.height / 2)
+                                    rotate((if (i.vertical) 90f else 0f) + (if (i.flipped) 180f else 0f), Offset.Zero)
+                                    translate(-i.kind.w * u / 2f, -i.kind.h * u / 2f)
+                                }) { part(i.kind) }
+                                if (i.id in bad) drawRect(Color(0x66E53935), at, sz)
                             } else {
                                 val rail = i.kind == Kind.RAIL
                                 withTransform({
@@ -159,9 +167,11 @@ fun CabinetScreen(onBack: () -> Unit) {
                             }
                             if (i.id == sel) drawRect(Color(0xFFE67E00), at, sz, style = Stroke(20f))
                         }
-                        cab.wires.forEach { w ->
-                            cab.route(w.a, w.b)?.zipWithNext()?.forEach { (p, q) ->
-                                drawLine(Color(0xFFD32F2F), Offset(p.x * u, p.y * u), Offset(q.x * u, q.y * u), 25f)
+                        if (!opened) openJoints(cab, u)
+                        val colors = listOf(Color(0xFFD32F2F), Color(0xFF212121), Color(0xFF1565C0), Color(0xFF6D4C41))
+                        paths.forEachIndexed { n, p ->
+                            p?.zipWithNext()?.forEach { (m, q) ->
+                                drawLine(colors[n % colors.size], Offset(m.x * u, m.y * u), Offset(q.x * u, q.y * u), 22f, StrokeCap.Square)
                             }
                         }
                     }
@@ -198,12 +208,61 @@ fun CabinetScreen(onBack: () -> Unit) {
                 Stepper("عرض", cab.width, 50, 200..1200) { cab = cab.copy(width = it) }
                 Stepper("ارتفاع", cab.height, 50, 200..2000) { cab = cab.copy(height = it) }
                 Stepper("فاصلهٔ قطعات", cab.deviceGap, 1, 0..50) { cab = cab.copy(deviceGap = it) }
-                Stepper("فاصله تا داکت", cab.ductGap, 5, 0..100) { cab = cab.copy(ductGap = it) }
                 TextButton({ cab = cab.copy(wires = emptyList()) }) { Text("حذف همهٔ سیم‌ها") }
                 Text("ابعاد قطعات تقریبی و آموزشی است.", fontSize = 12.sp)
             }
         },
     )
+}
+
+/** Component art from the animated view, fitted to the footprint (drawing units = 0.1 mm). */
+private fun DrawScope.part(kind: Kind) {
+    val w = kind.w * 10
+    val h = kind.h * 10
+    val key = when (kind) {
+        Kind.MCB1 -> "mcb1"
+        Kind.MCB3 -> "mcb3"
+        Kind.CONTACTOR -> "k_power"
+        Kind.TIMER -> "timer"
+        else -> null
+    }
+    val img = key?.let { RealisticAssets.pic(it) }
+    if (img != null) {
+        drawImage(img, dstSize = IntSize(w, h))
+        return
+    }
+    val thermal = kind == Kind.THERMAL
+    val def = ComponentRegistry.get(if (thermal) "thermal_unit" else "terminal") ?: return
+    withTransform({
+        scale(w / (if (thermal) 144f else 18f), h / (if (thermal) 104f else 40f), Offset.Zero)
+        translate(if (thermal) 34f else 9f, if (thermal) 52f else 20f)
+    }) { drawRealistic(def, active = false, operated = false) }
+}
+
+/** Removes the walls where two ducts meet, so wires can pass from one into the other. */
+private fun DrawScope.openJoints(cab: Cabinet, u: Int) {
+    val wall = 8
+    val cap = 11
+    val floor = Color(0xFFA7ACB1)
+    fun fill(x1: Int, y1: Int, x2: Int, y2: Int) {
+        if (x2 > x1 && y2 > y1) drawRect(floor, Offset(x1 * u * 1f, y1 * u * 1f), Size((x2 - x1) * u * 1f, (y2 - y1) * u * 1f))
+    }
+    val ducts = cab.items.filter { it.kind == Kind.DUCT }
+    for (m in ducts) for (n in ducts) {
+        if (m.id == n.id || !m.near(n, 5)) continue
+        if (!m.vertical && n.vertical) {
+            val x1 = n.x + wall
+            val x2 = n.x + n.w - wall
+            val y1 = m.y + wall
+            val y2 = m.y + m.h - wall
+            fill(if (m.x + m.w - cap <= x2) minOf(x1, m.x + m.w - cap) else x1, y1, if (m.x + cap >= x1) maxOf(x2, m.x + cap) else x2, y2)
+            fill(x1, if (n.y + n.h - cap <= y2) minOf(y1, n.y + n.h - cap) else y1, x2, if (n.y + cap >= y1) maxOf(y2, n.y + cap) else y2)
+        } else if (!m.vertical && !n.vertical && m.y == n.y && m.x < n.x) {
+            fill(m.x + m.w - cap, m.y + wall, n.x + cap, m.y + m.h - wall)
+        } else if (m.vertical && n.vertical && m.x == n.x && m.y < n.y) {
+            fill(m.x + wall, m.y + m.h - cap, m.x + m.w - wall, n.y + cap)
+        }
+    }
 }
 
 /** Draws a rail or duct of any length: fixed end caps and a repeated middle section, so slots never stretch. */

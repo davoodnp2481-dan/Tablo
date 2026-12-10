@@ -5,17 +5,18 @@ import kotlinx.serialization.Serializable
 /** Sizes in mm. Typical teaching values, not a specific manufacturer's data. */
 enum class Kind(val title: String, val w: Int, val h: Int) {
     RAIL("ریل DIN", 300, 35), DUCT("داکت", 300, 40),
-    MCB1("مینیاتوری ۱پل", 18, 85), MCB3("مینیاتوری ۳پل", 54, 85),
-    CONTACTOR("کنتاکتور", 45, 80), THERMAL("بی‌متال", 45, 70),
-    TIMER("تایمر", 18, 90), TERMINAL("ترمینال", 6, 45);
+    MCB1("مینیاتوری ۱پل", 30, 85), MCB3("مینیاتوری ۳پل", 80, 85),
+    CONTACTOR("کنتاکتور", 62, 80), THERMAL("بی‌متال", 90, 65),
+    TIMER("تایمر", 74, 80), TERMINAL("ترمینال", 20, 45);
     val isDevice get() = this != RAIL && this != DUCT
 }
 
 @Serializable
 data class Item(val id: Int, val kind: Kind, val x: Int, val y: Int, val length: Int = kind.w, val vertical: Boolean = false,
     val rail: Int? = null, val flipped: Boolean = false) {
-    val w get() = if (vertical) kind.h else length
-    val h get() = if (vertical) length else kind.h
+    private val span get() = if (kind.isDevice) kind.w else length
+    val w get() = if (vertical) kind.h else span
+    val h get() = if (vertical) span else kind.h
     /** True when the two rectangles are closer than [gap] mm. */
     fun near(o: Item, gap: Int) = x < o.x + o.w + gap && o.x < x + w + gap && y < o.y + o.h + gap && o.y < y + h + gap
 }
@@ -37,7 +38,7 @@ data class Cabinet(
         val bad = mutableSetOf<Int>()
         for (a in items.filter { it.kind.isDevice }) for (b in items) {
             if (a.id == b.id || b.kind == Kind.RAIL) continue
-            if (a.near(b, if (b.kind == Kind.DUCT) ductGap else deviceGap)) { bad += a.id; bad += b.id }
+            if (a.near(b, if (b.kind == Kind.DUCT) 0 else deviceGap)) { bad += a.id; bad += b.id }
         }
         return bad
     }
