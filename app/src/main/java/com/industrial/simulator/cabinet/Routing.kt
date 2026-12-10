@@ -23,6 +23,8 @@ fun Cabinet.route(a: Int, at: String, b: Int, bt: String): List<P>? {
         var dist = Float.MAX_VALUE
         ducts.forEachIndexed { i, u ->
             if (u.vertical != d.vertical) return@forEachIndexed
+            // auxiliary block: upper screws leave upwards, lower screws downwards
+            if (d.kind == Kind.AUX && (u.start().y < pin.y) != (pin.y < d.y + d.h / 2f)) return@forEachIndexed
             val s = u.start()
             val e = u.end()
             if (if (d.vertical) t !in s.y..e.y else t !in s.x..e.x) return@forEachIndexed
@@ -120,7 +122,16 @@ fun Cabinet.layout(): List<List<P>?> {
         val low = height + 90f
         return first + P(first.last().x, low) + P(last.first().x, low) + last
     }
-    val paths = allWires().map { w -> path(w)?.let { simplify(it) } }
+    // neutral and earth bars are wired directly when no duct leads there
+    fun direct(w: Link): List<P>? {
+        if (listOf(w.a, w.b).none { item(it)?.kind == Kind.NBAR || item(it)?.kind == Kind.EBAR }) return null
+        val a = point(w.a, w.at) ?: return null
+        val b = point(w.b, w.bt) ?: return null
+        if (panelOf(a.x) != panelOf(b.x)) return null
+        val mid = (a.y + b.y) / 2
+        return listOf(a, P(a.x, mid), P(b.x, mid), b)
+    }
+    val paths = allWires().map { w -> (path(w) ?: direct(w))?.let { simplify(it) } }
     fun key(m: P, n: P) = if (m.y == n.y) true to m.y else false to m.x
     val lanes = HashMap<Pair<Boolean, Float>, MutableList<Int>>()
     paths.forEachIndexed { i, p ->

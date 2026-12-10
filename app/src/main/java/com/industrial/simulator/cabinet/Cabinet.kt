@@ -14,7 +14,9 @@ enum class Kind(val title: String, val w: Int, val h: Int, private val px: Strin
     TERMINAL("ترمینال", 18, 50, "240,12,787,1520", "a:512,345 b:512,1145"),
     NBAR("شینه نول", 150, 25, "50,183,2122,531", "N1:333,330 N2:545,330 N3:761,330 N4:976,330 N5:1192,330 N6:1408,330 N7:1624,330 N8:1838,330"),
     EBAR("شینه ارت", 150, 30, "66,138,2110,545", "PE1:298,336 PE2:492,336 PE3:727,336 PE4:973,336 PE5:1204,336 PE6:1445,336 PE7:1678,336 PE8:1878,336"),
-    GLAND("گلند", 24, 36);
+    GLAND("حفرهٔ کابل", 24, 24),
+    START("استارت", 40, 40, "0,0,100,100", "13:50,15 14:50,85"),
+    STOP("استپ", 40, 40, "0,0,100,100", "11:50,15 12:50,85");
 
     val isDevice get() = this in listOf(MCB1, MCB3, CONTACTOR, TIMER, TERMINAL)
     val isAccessory get() = this == AUX || this == THERMAL
@@ -36,6 +38,8 @@ data class Item(
     val rail: Int? = null, val flipped: Boolean = false, val host: Int? = null,
     /** Gland only: 0 = empty, 1 = single-phase cable, 3 = three-phase cable. */
     val cable: Int = 0,
+    /** Free end of the cable, relative to its hole. */
+    val ex: Int = 0, val ey: Int = 120,
 ) {
     private val span get() = if (kind == Kind.RAIL || kind == Kind.DUCT) length else kind.w
     val w get() = if (vertical) kind.h else span
@@ -89,7 +93,7 @@ data class Cabinet(
     fun point(id: Int, name: String): P? {
         val i = item(id) ?: return null
         if (i.kind == Kind.GLAND) {
-            val inner = if (i.y < 0) (i.y + i.h).toFloat() else i.y.toFloat()
+            val inner = (i.y + i.h / 2).toFloat()
             if (name == "link") return P(i.x + i.w / 2f, inner)
             val k = cores(i).indexOf(name)
             if (k < 0) return null
@@ -115,7 +119,7 @@ data class Cabinet(
         val out = wires.toMutableList()
         for (g in items.filter { it.kind == Kind.GLAND }) for ((core, bar) in listOf("N" to Kind.NBAR, "PE" to Kind.EBAR)) {
             if (core !in cores(g) || "${g.id}:$core" in removed || out.any { (it.a == g.id && it.at == core) || (it.b == g.id && it.bt == core) }) continue
-            val free = items.filter { it.kind == bar }.flatMap { b -> names(b).map { b.id to it } }
+            val free = items.filter { it.kind == bar && panelOf(it) == panelOf(g) }.flatMap { b -> names(b).map { b.id to it } }
                 .firstOrNull { (id, n) -> out.none { (it.a == id && it.at == n) || (it.b == id && it.bt == n) } } ?: continue
             out += Link(g.id, core, free.first, free.second)
         }
@@ -124,6 +128,34 @@ data class Cabinet(
 
     fun connect(a: Int, at: String, b: Int, bt: String) =
         if (a == b && at == bt) this else copy(wires = wires + Link(a, at, b, bt))
+
+    /** Fixes a dragged accessory on the nearest free contactor; null when none is close enough. */
+    fun drop(id: Int): Cabinet? {
+        val a = item(id) ?: return null
+        fun far(c: Item) = kotlin.math.hypot((c.x + c.w / 2 - a.x - a.w / 2).toFloat(), (c.y + c.h / 2 - a.y - a.h / 2).toFloat())
+        val c = items.filter { c -> c.kind == Kind.CONTACTOR && !c.vertical && !c.flipped && items.none { it.id != id && it.host == c.id && it.kind == a.kind } }
+            .minByOrNull { far(it) }?.takeIf { far(it) < 90f } ?: return null
+        val blades = listOf("2", "4", "6")
+        val kept = if (a.kind != Kind.THERMAL) wires else wires.filterNot { (it.a == c.id && it.at in blades) || (it.b == c.id && it.bt in blades) }
+        return copy(items = items.map { if (it.id == id) it.copy(host = c.id) else it }, wires = kept).follow()
+    }
+
+    fun cableEnd(id: Int, x: Int, y: Int) = copy(items = items.map { if (it.id == id) it.copy(ex = x - it.x - it.w / 2, ey = y - it.y - it.h / 2) else it })
+
+    fun removePanel(k: Int): Cabinet {
+        if (panels == 1) return this
+        val gone = items.filter { panelOf(it) == k }.fold(this) { c, i -> c.remove(i.id) }
+        return gone.copy(panels = panels - 1, items = gone.items.map { if (panelOf(it) > k) it.copy(x = it.x - step) else it })
+    }
+
+    /** Swaps a panel (with everything in it) with its neighbour. */
+    fun movePanel(k: Int, by: Int): Cabinet {
+        val o = k + by
+        if (o !in 0 until panels) return this
+        return copy(items = items.map {
+            when (panelOf(it)) { k -> it.copy(x = it.x + by * step); o -> it.copy(x = it.x - by * step); else -> it }
+        })
+    }
 
     private fun mount(d: Item, r: Item, along: Int): Item {
         val m = d.copy(vertical = r.vertical, rail = r.id)
@@ -138,11 +170,6 @@ data class Cabinet(
         it.copy(x = c.x + (c.w - it.kind.w) / 2, y = c.y + top, vertical = false)
     })
 
-    private fun glandAt(g: Item, x: Int, y: Int): Item {
-        val left = panelOf(x.toFloat()) * step
-        return g.copy(x = x.coerceIn(left, left + width - g.kind.w), y = if (y < height / 2) -32 else height - 4)
-    }
-
     fun add(kind: Kind, preferred: Int? = null, panel: Int = 0): Cabinet {
         val left = panel * step
         val id = (items.maxOfOrNull { it.id } ?: 0) + 1
@@ -153,7 +180,7 @@ data class Cabinet(
             return copy(items = items + Item(id, kind, 0, 0, host = c.id), wires = if (kind != Kind.THERMAL) wires else
                 wires.filterNot { (it.a == c.id && it.at in listOf("2", "4", "6")) || (it.b == c.id && it.bt in listOf("2", "4", "6")) }).follow()
         }
-        if (kind == Kind.GLAND) return copy(items = items + glandAt(Item(id, kind, 0, 0), left + 60 + 40 * (n % 7), height))
+        if (kind == Kind.GLAND) return copy(items = items + Item(id, kind, left + 60 + 40 * (n % 7), height - 40))
         if (!kind.isDevice) return copy(items = items + Item(id, kind, left + 30, 40 + 120 * items.count { it.kind == kind && panelOf(it) == panel }, minOf(kind.w, width - 60)))
         for (r in items.filter { it.kind == Kind.RAIL }.filter { panelOf(it) == panel || it.id == preferred }.sortedBy { it.id != preferred }) {
             val start = if (r.vertical) r.y else r.x
@@ -167,8 +194,7 @@ data class Cabinet(
 
     fun move(id: Int, x: Int, y: Int): Cabinet {
         val i = item(id) ?: return this
-        if (i.kind.isAccessory) return this
-        if (i.kind == Kind.GLAND) return replace(glandAt(i, x, y))
+        if (i.kind.isAccessory) return copy(items = items.map { if (it.id == id) it.copy(x = x, y = y, host = null) else it })
         if (!i.kind.isDevice) return replace(i.copy(x = x, y = y))
         val cx = x + i.w / 2
         val cy = y + i.h / 2

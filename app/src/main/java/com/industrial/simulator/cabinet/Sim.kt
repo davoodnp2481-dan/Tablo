@@ -1,0 +1,49 @@
+package com.industrial.simulator.cabinet
+
+import com.industrial.simulator.model.Component
+import com.industrial.simulator.model.Project
+import com.industrial.simulator.model.TerminalRef
+import com.industrial.simulator.model.Wire
+
+/** Builds the circuit that the existing simulation engine solves. Wire ids are "w<index in allWires>". */
+fun Cabinet.toProject(): Project {
+    val comps = LinkedHashMap<String, Component>()
+    fun comp(cid: String, ref: String, type: String) = comps.getOrPut(cid) { Component(cid, ref, type, 0f, 0f) }.id
+    fun end(id: Int, n: String): TerminalRef? {
+        val i = item(id) ?: return null
+        val k = "K$id"
+        return when (i.kind) {
+            Kind.CONTACTOR -> when (n) {
+                "A1", "A2" -> TerminalRef(comp("${id}c", k, "coil"), n)
+                "13", "14" -> TerminalRef(comp("${id}n", k, "contact_no"), n)
+                else -> TerminalRef(comp("${id}p", k, "contactor3"), n)
+            }
+            Kind.AUX -> {
+                val pole = n.take(1)
+                val no = n.take(1) == "1" || n.take(1) == "3"
+                val first = n.endsWith("3") && pole == "1" || n.endsWith("1") || n == "33"
+                TerminalRef(comp("${id}a$pole", "K${i.host}", if (no) "contact_no" else "contact_nc"),
+                    if (no) (if (first) "13" else "14") else (if (first) "21" else "22"))
+            }
+            Kind.THERMAL -> TerminalRef(comp("$id", "F$id", "thermal_unit"), n)
+            Kind.TIMER -> TerminalRef(comp("$id", "T$id", "timer_unit"), n)
+            Kind.MCB1 -> TerminalRef(comp("$id", "Q$id", "mcb1"), n)
+            Kind.MCB3 -> TerminalRef(comp("$id", "Q$id", "mcb3"), n)
+            Kind.TERMINAL -> TerminalRef(comp("$id", "X$id", "terminal"), if (n == "a") "1" else "2")
+            Kind.NBAR, Kind.EBAR -> TerminalRef(comp("$id", "B$id", "terminal"), "1")
+            Kind.START -> TerminalRef(comp("$id", "S$id", "pb_no"), n)
+            Kind.STOP -> TerminalRef(comp("$id", "S$id", "pb_nc"), n)
+            Kind.GLAND -> TerminalRef(comp("$id", "G$id", if (i.cable == 3) "ac3" else "ac1"), n)
+            else -> null
+        }
+    }
+    val wires = allWires().mapIndexedNotNull { n, l ->
+        Wire("w$n", end(l.a, l.at) ?: return@mapIndexedNotNull null, end(l.b, l.bt) ?: return@mapIndexedNotNull null)
+    }.toMutableList()
+    // the thermal relay's blades sit inside contactor terminals 2, 4, 6
+    for (t in items.filter { it.kind == Kind.THERMAL && it.host != null }) for ((a, b) in listOf("2" to "1", "4" to "3", "6" to "5"))
+        wires += Wire("p${t.id}$a", end(t.host!!, a)!!, end(t.id, b)!!)
+    // a contactor needs its coil even before the coil is wired
+    items.filter { it.kind == Kind.CONTACTOR }.forEach { comp("${it.id}c", "K${it.id}", "coil") }
+    return Project(components = comps.values.toList(), wires = wires)
+}

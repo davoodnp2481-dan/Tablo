@@ -47,4 +47,10 @@ class CabinetTest {
         assertEquals(1, c.remove(2).items.count { it.kind == Kind.RAIL })
         assertTrue(c.remove(2).items.none { it.kind.isAccessory })
     }
+
+    @Test fun barsNeedNoDuctAndCircuitIsBuilt() {
+        val c = Cabinet().add(Kind.GLAND).add(Kind.NBAR).cable(1, 1)
+        assertTrue(c.layout().single() != null)
+        assertEquals(1, c.toProject().wires.size)
+    }
 }
