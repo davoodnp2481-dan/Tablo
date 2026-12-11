@@ -33,7 +33,7 @@ fun Cabinet.toProject(): Project {
             Kind.NBAR, Kind.EBAR -> TerminalRef(comp("$id", "B$id", "terminal"), "1")
             Kind.START -> TerminalRef(comp("$id", "S$id", "pb_no"), n)
             Kind.STOP -> TerminalRef(comp("$id", "S$id", "pb_nc"), n)
-            Kind.GLAND -> TerminalRef(comp("$id", "G$id", if (i.cable == 3) "ac3" else "ac1"), n)
+            Kind.GLAND -> TerminalRef(comp("$id", "G$id", if (i.cable == 3) "ac3" else "ac1"), "$n:0")
             else -> null
         }
     }
