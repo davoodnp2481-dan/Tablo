@@ -14,14 +14,14 @@ class CabinetTest {
     @Test fun overlapAndGap() {
         assertEquals(setOf(1, 2), two(120).conflicts())
         assertTrue(two(170).conflicts().isEmpty())
-        assertEquals(setOf(1, 2), two(160, gap = 10).conflicts())
+        assertEquals(setOf(1, 2), two(150, gap = 10).conflicts())
     }
 
     @Test fun boundsRotationAndOccupancy() {
         val c = Cabinet(items = listOf(Item(1, Kind.CONTACTOR, 360, 0)))
         assertEquals(setOf(1), c.outside())
         assertEquals(80, c.items[0].copy(vertical = true).w)
-        assertEquals(2, c.occupancy())
+        assertEquals(1, c.occupancy())
     }
 
     @Test fun saveAndLoad() {

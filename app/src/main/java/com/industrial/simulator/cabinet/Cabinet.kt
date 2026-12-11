@@ -5,24 +5,24 @@ import kotlinx.serialization.Serializable
 /** Sizes in mm. [px] is the picture's crop box and [pins] the screw positions inside the source picture. */
 enum class Kind(val title: String, val w: Int, val h: Int, private val px: String = "0,0,1,1", private val pins: String = "") {
     RAIL("ریل DIN", 300, 35), DUCT("داکت", 300, 40),
-    MCB1("مینیاتوری ۱پل", 30, 85, "0,0,100,100", "1:50,10 2:50,90"),
-    MCB3("مینیاتوری ۳پل", 80, 85, "0,0,100,100", "1:20,10 3:50,10 5:80,10 2:20,90 4:50,90 6:80,90"),
-    CONTACTOR("کنتاکتور", 54, 80, "188,36,1010,1250", "1:367,293 3:597,293 5:830,293 A1:296,464 13:903,464 A2:294,922 14:904,922 2:367,1115 4:598,1115 6:830,1115"),
+    MCB1("مینیاتوری ۱پل", 18, 85, "0,0,100,100", "1:50,10 2:50,90"),
+    MCB3("مینیاتوری ۳پل", 54, 85, "0,0,100,100", "1:20,10 3:50,10 5:80,10 2:20,90 4:50,90 6:80,90"),
+    CONTACTOR("کنتاکتور", 45, 80, "188,36,1010,1250", "1:367,293 3:597,293 5:830,293 A1:296,464 13:903,464 A2:294,922 14:904,922 2:367,1115 4:598,1115 6:830,1115"),
     AUX("کنتاکت کمکی", 36, 40, "172,62,1142,1122", "13:317,368 21:543,368 33:769,368 41:1000,368 14:317,885 22:543,885 34:769,885 42:1000,885"),
-    THERMAL("بی‌متال", 51, 66, "188,18,1090,1190", "97:330,835 98:540,835 95:750,835 96:955,835 2:385,1000 4:637,1000 6:890,1000"),
-    TIMER("تایمر", 74, 80, "0,0,100,100", "A1:25,12 15:75,12 A2:20,88 16:50,88 18:80,88"),
-    TERMINAL("ترمینال", 7, 45, "240,12,787,1520", "a:512,345 b:512,1145"),
+    THERMAL("بی‌متال", 45, 66, "188,18,1090,1190", "97:330,835 98:540,835 95:750,835 96:955,835 2:385,1000 4:637,1000 6:890,1000"),
+    TIMER("تایمر", 45, 85, "0,0,100,100", "A1:25,12 15:75,12 A2:20,88 16:50,88 18:80,88"),
+    TERMINAL("ترمینال", 11, 50, "240,12,787,1520", "a:512,345 b:512,1145"),
     NBAR("شینه نول", 150, 25, "50,183,2122,531", "N1:333,330 N2:545,330 N3:761,330 N4:976,330 N5:1192,330 N6:1408,330 N7:1624,330 N8:1838,330"),
     EBAR("شینه ارت", 150, 30, "66,138,2110,545", "PE1:298,336 PE2:492,336 PE3:727,336 PE4:973,336 PE5:1204,336 PE6:1445,336 PE7:1678,336 PE8:1878,336"),
     GLAND("کابل برق", 60, 34),
-    START("استارت", 40, 40, "0,0,100,100", "13:50,15 14:50,85"),
-    STOP("استپ", 40, 40, "0,0,100,100", "11:50,15 12:50,85"),
+    START("استارت", 30, 30, "0,0,100,100", "13:50,15 14:50,85"),
+    STOP("استپ", 30, 30, "0,0,100,100", "11:50,15 12:50,85"),
     MCCB("کلید کمپکت", 105, 160, "190,30,1010,1285", "1:343,105 3:600,105 5:860,105 2:345,1198 4:600,1198 6:860,1198"),
-    RCD("محافظ جان", 36, 62, "250,20,975,1260", "1:437,143 N:790,143 2:437,1108 N2:790,1108"),
-    LAMP("چراغ سیگنال", 40, 40, "825,135,1535,820", "x1:870,495 x2:875,665"),
-    VOLT("ولت‌متر", 72, 88, "878,90,1535,892", "L:1320,672 N:1376,670");
+    RCD("محافظ جان", 36, 85, "250,20,975,1260", "1:437,143 N:790,143 2:437,1108 N2:790,1108"),
+    LAMP("چراغ سیگنال", 30, 30, "825,135,1535,820", "x1:870,495 x2:875,665"),
+    VOLT("ولت‌متر", 72, 76, "878,90,1535,892", "L:1320,672 N:1376,670");
 
-    val isDevice get() = this in listOf(MCB1, MCB3, CONTACTOR, TIMER, TERMINAL, MCCB, RCD)
+    val isDevice get() = this in listOf(MCB1, MCB3, CONTACTOR, TIMER, TERMINAL, RCD)
     val isDoor get() = this == LAMP || this == VOLT
     val isAccessory get() = this == AUX || this == THERMAL
 
@@ -47,6 +47,8 @@ data class Item(
     val ex: Int = 0, val ey: Int = 120,
     /** Terminal block colour index. */
     val tint: Int = 0,
+    /** Cable only: extra quarter turns. */
+    val turn: Int = 0,
 ) {
     private val span get() = if (kind == Kind.RAIL || kind == Kind.DUCT) length else kind.w
     val w get() = if (vertical) kind.h else span
@@ -102,17 +104,24 @@ data class Cabinet(
     fun point(id: Int, name: String): P? {
         val i = item(id) ?: return null
         if (i.kind == Kind.GLAND) {
-            val inner = if (i.y > height / 2) i.y.toFloat() else (i.y + i.h).toFloat()
-            if (name == "link") return P(i.x + i.w / 2f, inner)
+            val cx = i.x + i.w / 2f
+            val cy = i.y + i.h / 2f
+            if (name == "link") return P(cx, cy)
             val k = cores(i).indexOf(name)
             if (k < 0) return null
-            return P(i.x + i.w * (k + 1f) / (cores(i).size + 1), inner)
+            var dx = i.w * (k + 1f) / (cores(i).size + 1) - i.w / 2f
+            var dy = -i.h / 2f
+            repeat(quarter(i)) { val t = dx; dx = -dy; dy = t }
+            return P(cx + dx, cy + dy)
         }
         var (fx, fy) = i.kind.terminals.firstOrNull { it.first == name }?.second ?: return null
         if (i.flipped) { fx = 1 - fx; fy = 1 - fy }
         if (i.vertical) { val t = fx; fx = 1 - fy; fy = t }
         return P(i.x + fx * i.w, i.y + fy * i.h)
     }
+
+    /** Cable direction: tips point into the board, plus the turns the user added. */
+    fun quarter(g: Item) = ((if (g.y > height / 2) 0 else 2) + g.turn) % 4
 
     fun cores(g: Item) = when (g.cable) { 3 -> listOf("L1", "L2", "L3", "N", "PE"); 1 -> listOf("L", "N", "PE"); else -> emptyList() }
 
@@ -232,6 +241,7 @@ data class Cabinet(
 
     fun rotate(id: Int): Cabinet {
         val i = item(id) ?: return this
+        if (i.kind == Kind.GLAND) return replace(i.copy(turn = (i.turn + 1) % 4))
         return if (i.kind.isDevice) copy(items = items.map { if (it.id == id) it.copy(flipped = !it.flipped) else it })
         else replace(i.copy(vertical = !i.vertical))
     }

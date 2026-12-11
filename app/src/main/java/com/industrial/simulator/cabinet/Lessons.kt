@@ -39,8 +39,8 @@ enum class Lesson(val title: String, val problem: String, val goal: String, val 
         repeat(count) { n ->
             val x = 60 + 90 * n
             val k = put(Kind.CONTACTOR, x, 277, rail = low)
-            if (this == THERMAL) put(Kind.THERMAL, x + 1, 341, host = k)
-            if (this == INTERLOCK) put(Kind.AUX, x + 9, 300, host = k)
+            if (this == THERMAL) put(Kind.THERMAL, x, 341, host = k)
+            if (this == INTERLOCK) put(Kind.AUX, x + 4, 300, host = k)
         }
         put(Kind.STOP, 255, 265)
         put(Kind.START, 320, 265)

@@ -161,7 +161,27 @@ fun Cabinet.layout(): List<List<P>?> {
         val x = (a.x + b.x) / 2
         return listOf(a, P(a.x, ya), P(x, ya), P(x, yb), P(b.x, yb), b)
     }
-    val paths = allWires().map { w -> (stacked(w) ?: if (bench) open(w) else path(w) ?: direct(w))?.let { simplify(it) } }
+    // wires of door parts run together along the middle of the door and enter one duct
+    fun door(w: Link): List<P>? {
+        val a = item(w.a) ?: return null
+        val b = item(w.b) ?: return null
+        if (bench || (!a.kind.isDoor && !b.kind.isDoor)) return null
+        val pa = point(w.a, w.at) ?: return null
+        val pb = point(w.b, w.bt) ?: return null
+        val trunk = height / 2f
+        if (a.kind.isDoor && b.kind.isDoor) return listOf(pa, P(pa.x, trunk), P(pb.x, trunk), pb)
+        val onDoor = if (a.kind.isDoor) pa else pb
+        val panel = panelOf((if (a.kind.isDoor) pb else pa).x)
+        val duct = items.filter { it.kind == Kind.DUCT && !it.vertical && panelOf(it.x + it.w / 2f) == panel }
+            .minByOrNull { kotlin.math.abs(it.y + it.h / 2f - trunk) } ?: return null
+        val entry = Item(-1, Kind.GLAND, duct.x + duct.w - 45, duct.y + duct.h / 2 - Kind.GLAND.h / 2)
+        val inside = copy(items = items + entry)
+        val rest = (if (a.kind.isDoor) inside.route(-1, "link", w.b, w.bt) else inside.route(-1, "link", w.a, w.at)) ?: return null
+        val x = rest.first().x
+        val line = listOf(onDoor, P(onDoor.x, trunk), P(x, trunk)) + rest
+        return if (a.kind.isDoor) line else line.reversed()
+    }
+    val paths = allWires().map { w -> (door(w) ?: stacked(w) ?: if (bench) open(w) else path(w) ?: direct(w))?.let { simplify(it) } }
     fun key(m: P, n: P) = if (m.y == n.y) true to m.y else false to m.x
     val lanes = HashMap<Pair<Boolean, Float>, MutableList<Int>>()
     paths.forEachIndexed { i, p ->
