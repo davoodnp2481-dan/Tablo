@@ -49,6 +49,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.delay
@@ -128,11 +130,20 @@ fun CabinetScreen(lesson: Lesson? = null, onBack: () -> Unit) {
             TextButton({ settings = true }) { Text("تنظیمات") }
             if (lesson != null) {
                 TextButton({ guide = true }) { Text("راهنمای درس") }
-                TextButton({ live = false; report = cab.assess(lesson) }) { Text("ارزیابی") }
+                TextButton({
+                    live = false
+                    val checks = cab.assess(lesson)
+                    prefs.edit().putString("report_${lesson.name}", report(lesson, checks,
+                        prefs.getInt("hint_${lesson.name}", 0), prefs.getInt("wrong_${lesson.name}", 0))).apply()
+                    report = checks
+                }) { Text("ارزیابی") }
                 TextButton({
                     val next = if (cab.wires.any { it.broken }) cab else cab.injectFault(lesson)
                     if (next == null) Toast.makeText(context, "ابتدا مدار را کامل و بدون خطا ببندید", Toast.LENGTH_LONG).show()
-                    else { cab = next; level = 1 }
+                    else {
+                        cab = next; level = 1
+                        prefs.edit().putInt("hint_${lesson.name}", maxOf(1, prefs.getInt("hint_${lesson.name}", 0))).apply()
+                    }
                 }) { Text("عیب‌یابی") }
             }
             TextButton({ cab = cab.addPanel(); zoom = 1f; pan = Offset.Zero }) { Text("تابلوی جدید") }
@@ -159,6 +170,7 @@ fun CabinetScreen(lesson: Lesson? = null, onBack: () -> Unit) {
         val wire = picked
         if (wire != null && wire in cab.wires) TextButton({
             val fixed = wire.broken
+            if (!fixed && lesson != null && cab.wires.any { it.broken }) prefs.edit().putInt("wrong_${lesson.name}", prefs.getInt("wrong_${lesson.name}", 0) + 1).apply()
             cab = cab.copy(wires = cab.wires.map { if (it == wire) it.copy(broken = false) else it }); picked = null
             Toast.makeText(context, if (fixed) "خطا برطرف شد؛ دوباره آزمایش کنید" else "این سیم سالم بود", Toast.LENGTH_SHORT).show()
         }) { Text("تعویض سیم") }
@@ -352,24 +364,15 @@ fun CabinetScreen(lesson: Lesson? = null, onBack: () -> Unit) {
                                     translate(cx * u, cy * u)
                                     rotate(angle, Offset.Zero)
                                     translate(-i.kind.w * u / 2f, -i.kind.h * u / 2f)
-                                }) { part(i.kind) }
+                                }) { part(i.kind, motion[i.id] ?: 0f) }
                             }
                             val shift = motion[i.id] ?: 0f
-                            if (i.kind == Kind.CONTACTOR) withTransform({ translate(cx * u, cy * u); rotate(angle, Offset.Zero) }) {
-                                // the blue armature travels down when the coil is energised
-                                val left = (0.389f - 0.5f) * sz.width
-                                val top = (0.494f - 0.5f) * sz.height
-                                val block = Size(0.222f * sz.width, 0.092f * sz.height)
-                                drawRect(Color(0xFF15181B), Offset(left, top), Size(block.width, block.height + 0.08f * sz.height))
-                                drawRect(Color(0xFF1E4C9C), Offset(left, top + shift * 0.08f * sz.height), block)
-                                drawRect(Color(0xFF7FA6E8), Offset(left, top + shift * 0.08f * sz.height), Size(block.width, 12f))
-                            }
-                            if (i.kind == Kind.MCB1 || i.kind == Kind.MCB3) {
-                                // handle: up = on, down = off
-                                val slot = Offset(at.x + sz.width * 0.18f, at.y + sz.height * 0.36f)
-                                drawRect(Color(0xFF263238), slot, Size(sz.width * 0.64f, sz.height * 0.28f))
-                                drawRect(if (shift < 0.5f) Color(0xFF2E7D32) else Color(0xFFC62828),
-                                    slot + Offset(10f, 10f + shift * sz.height * 0.15f), Size(sz.width * 0.64f - 20f, sz.height * 0.13f - 20f))
+                            val coil = if (i.kind == Kind.AUX) motion[i.host] ?: 0f else shift
+                            if (i.kind == Kind.CONTACTOR || i.kind == Kind.AUX) withTransform({ translate(cx * u, cy * u); rotate(angle, Offset.Zero) }) {
+                                val aux = i.kind == Kind.AUX
+                                val left = ((if (aux) 0.306f else 0.389f) - 0.5f) * sz.width
+                                val top = ((if (aux) 0.449f else 0.494f) - 0.5f) * sz.height
+                                sunkBlock(Offset(left, top), Size((if (aux) 0.394f else 0.222f) * sz.width, (if (aux) 0.117f else 0.092f) * sz.height), coil)
                             }
                             if (i.id in bad && i.kind != Kind.DUCT) drawRect(Color(0x66E53935), at, sz)
                             if (i.id == sel) drawRect(Color(0xFFE67E00), at, sz, style = Stroke(20f))
@@ -419,7 +422,7 @@ fun CabinetScreen(lesson: Lesson? = null, onBack: () -> Unit) {
     if (level > 0 && lesson != null) AlertDialog(
         onDismissRequest = { level = 0 },
         confirmButton = { TextButton({ level = 0 }) { Text("خودم پیدا می‌کنم") } },
-        dismissButton = { if (level < 3) TextButton({ level++ }) { Text("راهنمایی بیشتر") } },
+        dismissButton = { if (level < 3) TextButton({ level++; prefs.edit().putInt("hint_${lesson.name}", maxOf(level, prefs.getInt("hint_${lesson.name}", 0))).apply() }) { Text("راهنمایی بیشتر") } },
         title = { Text("استاد: راهنمایی $level از ۳") },
         text = { Text(cab.hint(lesson, level)) },
     )
@@ -446,11 +449,24 @@ fun CabinetScreen(lesson: Lesson? = null, onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { report = null },
             confirmButton = { TextButton({ report = null }) { Text("ادامه") } },
-            dismissButton = { TextButton({ cab = lesson!!.start(); report = null }) { Text("شروع دوبارهٔ درس") } },
+            dismissButton = {
+                Row {
+                    TextButton({
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(android.content.Intent.EXTRA_TEXT, prefs.getString("report_${lesson!!.name}", ""))
+                        context.startActivity(android.content.Intent.createChooser(send, "ارسال گزارش"))
+                    }) { Text("ارسال گزارش") }
+                    TextButton({
+                        prefs.edit().remove("hint_${lesson!!.name}").remove("wrong_${lesson.name}").apply()
+                        cab = lesson.start(); report = null
+                    }) { Text("شروع دوباره") }
+                }
+            },
             title = { Text("گزارش عملکرد: $passed از ${checks.size}") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     checks.forEach { Text((if (it.passed) "✅ " else "❌ ") + it.title) }
+                    Text(prefs.getString("report_${lesson!!.name}", "").orEmpty(), fontWeight = FontWeight.Bold)
                 }
             },
         )
@@ -513,8 +529,37 @@ private fun insulation(name: String): Triple<Color, Color, Color> = when (name) 
     else -> Triple(Color(0xFF8A0009), Color(0xFFE60A14), Color(0xFFFF5A60))
 }
 
+/** Moves one lever of a breaker picture by [dy] (fraction of the height). */
+private fun DrawScope.lever(img: ImageBitmap, w: Int, h: Int, x: Float, y: Float, lw: Float, lh: Float, dy: Float, label: String?) {
+    if (dy == 0f && label == null) return
+    val at = Offset(x * w, y * h)
+    val size = Size(lw * w, lh * h)
+    drawRect(Color(0xFF3A4046), at, size)
+    drawImage(img, IntOffset((x * img.width).toInt(), (y * img.height).toInt()), IntSize((lw * img.width).toInt(), (lh * img.height).toInt()),
+        IntOffset(at.x.toInt(), (at.y + dy * h).toInt()), IntSize(size.width.toInt(), size.height.toInt()))
+    if (label == null) return
+    val top = at.y + dy * h + size.height * 0.18f
+    drawRect(Color(0xFF1565D8), Offset(at.x + size.width * 0.08f, top), Size(size.width * 0.84f, size.height * 0.36f))
+    val paint = android.graphics.Paint().apply {
+        color = android.graphics.Color.WHITE
+        textAlign = android.graphics.Paint.Align.CENTER
+        textSize = size.height * 0.3f
+        isFakeBoldText = true
+    }
+    drawContext.canvas.nativeCanvas.drawText(label, at.x + size.width / 2, top + size.height * 0.29f, paint)
+}
+
+/** The blue armature indicator: pushed into the housing it looks smaller, darker and shadowed. */
+private fun DrawScope.sunkBlock(at: Offset, size: Size, depth: Float) {
+    drawRect(Color(0xFF0B0D10), at, size)
+    val inset = Offset(size.width * 0.12f * depth, size.height * 0.18f * depth)
+    val face = Size(size.width - 2 * inset.x, size.height - 2 * inset.y)
+    drawRect(lerp(Color(0xFF2461C4), Color(0xFF0F2C5E), depth), at + inset, face)
+    drawRect(lerp(Color(0xFF8DB4F2), Color(0xFF1B3D78), depth), at + inset, Size(face.width, face.height * 0.14f))
+}
+
 /** Component art from the animated view, fitted to the footprint (drawing units = 0.1 mm). */
-private fun DrawScope.part(kind: Kind) {
+private fun DrawScope.part(kind: Kind, off: Float) {
     val w = kind.w * 10
     val h = kind.h * 10
     val key = when (kind) {
@@ -526,6 +571,10 @@ private fun DrawScope.part(kind: Kind) {
     val img = key?.let { RealisticAssets.pic(it) }
     if (img != null) {
         drawImage(img, dstSize = IntSize(w, h))
+        // the real blue levers of the picture move: up = on, down = off
+        if (kind == Kind.MCB1) lever(img, w, h, 36f / 233, 266f / 640, 160f / 233, 182f / 640, off * 48f / 640, null)
+        if (kind == Kind.MCB3) for (x in listOf(22f, 147f, 262f))
+            lever(img, w, h, x / 384, 213f / 400, 86f / 384, 86f / 400, (off - 1) * 42f / 400, if (off < 0.5f) "I-ON" else null)
         return
     }
     val thermal = kind == Kind.THERMAL

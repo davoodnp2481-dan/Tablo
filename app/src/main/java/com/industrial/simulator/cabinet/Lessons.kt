@@ -146,3 +146,23 @@ fun Cabinet.hint(lesson: Lesson, level: Int): String {
         else -> "سیم بین ${end(bad.a, bad.at)} و ${end(bad.b, bad.bt)} قطع شده است. آن را لمس کنید و «تعویض سیم» را بزنید."
     }
 }
+
+/** Competency report built only from what the engine and layout checks measured. */
+fun report(lesson: Lesson, checks: List<Check>, hint: Int, wrong: Int): String {
+    fun layout(c: Check) = c.title.startsWith("جانمایی") || c.title.startsWith("همهٔ سیم")
+    val groups = listOf(
+        "منطق و عملکرد مدار" to checks.filter { !layout(it) && !it.title.startsWith("ایمنی") },
+        "ایمنی" to checks.filter { it.title.startsWith("ایمنی") },
+        "جانمایی و سیم‌کشی" to checks.filter { layout(it) },
+    )
+    val score = maxOf(0, checks.count { it.passed } * 100 / maxOf(1, checks.size) - 5 * maxOf(0, hint - 1) - 3 * wrong)
+    val competent = checks.isNotEmpty() && checks.all { it.passed }
+    return buildString {
+        appendLine("پروژه: ${lesson.title}")
+        appendLine("نمره: $score از ۱۰۰")
+        appendLine("وضعیت: ${if (competent) "شایسته" else "نیازمند تمرین بیشتر"}")
+        groups.forEach { (name, list) -> appendLine("$name: ${list.count { it.passed }} از ${list.size}") }
+        appendLine("بالاترین سطح راهنمایی: $hint")
+        append("تعویض سیم سالم: $wrong")
+    }
+}

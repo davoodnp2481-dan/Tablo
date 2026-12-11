@@ -23,8 +23,8 @@ fun Cabinet.route(a: Int, at: String, b: Int, bt: String): List<P>? {
         var dist = Float.MAX_VALUE
         ducts.forEachIndexed { i, u ->
             if (u.vertical != d.vertical) return@forEachIndexed
-            // auxiliary block: upper screws leave upwards, lower screws downwards
-            if (d.kind == Kind.AUX && (u.start().y < pin.y) != (pin.y < d.y + d.h / 2f)) return@forEachIndexed
+            // upper screws always leave through the duct above, lower screws through the duct below
+            if (d.kind.terminals.isNotEmpty() && d.kind != Kind.NBAR && d.kind != Kind.EBAR && (u.start().y < pin.y) != (pin.y < d.y + d.h / 2f)) return@forEachIndexed
             val s = u.start()
             val e = u.end()
             if (if (d.vertical) t !in s.y..e.y else t !in s.x..e.x) return@forEachIndexed

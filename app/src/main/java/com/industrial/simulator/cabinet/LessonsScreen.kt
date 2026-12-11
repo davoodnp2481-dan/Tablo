@@ -24,6 +24,7 @@ fun LessonsScreen(onBack: () -> Unit) {
         CabinetScreen(lesson) { open = null }
         return
     }
+    val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("cabinet", android.content.Context.MODE_PRIVATE)
     LazyColumn(
         Modifier.fillMaxSize().background(Color(0xFFF2F5F8)),
         contentPadding = PaddingValues(16.dp),
@@ -35,6 +36,10 @@ fun LessonsScreen(onBack: () -> Unit) {
                 Column(Modifier.padding(16.dp)) {
                     Text(l.title, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     Text(l.problem, fontSize = 13.sp, color = Color(0xFF607D8B))
+                    // last assessment: score and competency
+                    prefs.getString("report_${l.name}", null)?.let {
+                        Text(it.lines().drop(1).take(2).joinToString(" | "), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
