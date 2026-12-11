@@ -27,7 +27,19 @@ fun Cabinet.toProject(stopped: Set<Int> = emptySet()): Project {
             }
             // a held STOP button separates terminal 96 from the relay's closed contact
             Kind.THERMAL -> if (n == "96" && id in stopped) TerminalRef(comp("x$id", "X$id", "terminal"), "1") else TerminalRef(comp("$id", "F$id", "thermal_unit"), n)
-            Kind.TIMER -> TerminalRef(comp("$id", "T$id", "timer_unit"), n)
+            Kind.TIMER -> when (n) {
+                "N" -> TerminalRef(comp("$id", "T$id", "timer_unit"), "A2")
+                "PH" -> TerminalRef(comp("$id", "T$id", "timer_unit"), "A1")
+                "SEL" -> TerminalRef(comp("${id}s", "TS$id", "terminal"), "1")
+                else -> TerminalRef(comp("$id", "T$id", "timer_unit"), n)
+            }
+            Kind.BLAMP -> TerminalRef(comp("${id}l${n.drop(1)}", "H$id", "coil"), if (n.startsWith("L")) "A1" else "A2")
+            Kind.BSTOP, Kind.BSS, Kind.BSTART -> {
+                val st = n.take(1).toInt() - 1
+                val stop = i.kind == Kind.BSTOP || (i.kind == Kind.BSS && n.takeLast(1).toInt() <= 2)
+                if (stop) TerminalRef(comp("${id}s$st", "S$id.$st", "pb_nc"), "1${n.takeLast(1)}")
+                else TerminalRef(comp("${id}g$st", "S$id.$st", "pb_no"), "1${n.takeLast(1)}")
+            }
             Kind.MCB1 -> TerminalRef(comp("$id", "Q$id", "mcb1"), n)
             Kind.MCB3 -> TerminalRef(comp("$id", "Q$id", "mcb3"), n)
             Kind.MCCB -> TerminalRef(comp("$id", "Q$id", "mcb3"), n)
