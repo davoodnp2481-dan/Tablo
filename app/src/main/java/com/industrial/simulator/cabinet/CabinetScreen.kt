@@ -45,16 +45,21 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlin.math.roundToInt
+import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.delay
 import com.industrial.simulator.simulation.SimResult
 import com.industrial.simulator.simulation.SimulationEngine
 
 @Composable
-fun CabinetScreen(onBack: () -> Unit) {
+fun CabinetScreen(lesson: Lesson? = null, onBack: () -> Unit) {
+    // each lesson is saved on its own, so the free design is never overwritten
+    val key = if (lesson == null) "c3" else "lesson_${lesson.name}"
+    var guide by remember { mutableStateOf(lesson != null) }
+    var report by remember { mutableStateOf<List<Check>?>(null) }
     val context = LocalContext.current
     val prefs = context.getSharedPreferences("cabinet", Context.MODE_PRIVATE)
     var cab by remember {
-        mutableStateOf(runCatching { Json.decodeFromString<Cabinet>(prefs.getString("c3", "")!!) }.getOrDefault(Cabinet()))
+        mutableStateOf(runCatching { Json.decodeFromString<Cabinet>(prefs.getString(key, "")!!) }.getOrElse { lesson?.start() ?: Cabinet() })
     }
     var sel by remember { mutableStateOf<Int?>(null) }
     var wireFrom by remember { mutableStateOf<Pair<Int, String>?>(null) }
@@ -79,7 +84,7 @@ fun CabinetScreen(onBack: () -> Unit) {
     }
     var picked by remember { mutableStateOf<Link?>(null) }
     var settings by remember { mutableStateOf(false) }
-    LaunchedEffect(cab) { prefs.edit().putString("c3", Json.encodeToString(cab)).apply() }
+    LaunchedEffect(cab) { prefs.edit().putString(key, Json.encodeToString(cab)).apply() }
     val box = ImageBitmap.imageResource(R.drawable.cab_box)
     val railImg = ImageBitmap.imageResource(R.drawable.cab_rail)
     val ductImg = ImageBitmap.imageResource(R.drawable.cab_duct)
@@ -114,6 +119,10 @@ fun CabinetScreen(onBack: () -> Unit) {
             TextButton(onBack) { Text("بازگشت") }
             TextButton({ live = !live; sel = null; picked = null; wireFrom = null; latched = emptySet() }) { Text(if (live) "توقف شبیه‌سازی" else "شبیه‌سازی") }
             TextButton({ settings = true }) { Text("تنظیمات") }
+            if (lesson != null) {
+                TextButton({ guide = true }) { Text("راهنمای درس") }
+                TextButton({ live = false; report = cab.assess(lesson) }) { Text("ارزیابی") }
+            }
             TextButton({ cab = cab.addPanel(); zoom = 1f; pan = Offset.Zero }) { Text("تابلوی جدید") }
             TextButton({ zoom = 1f; pan = Offset.Zero }) { Text("نمای کامل") }
             Kind.values().forEach { k ->
@@ -366,6 +375,38 @@ fun CabinetScreen(onBack: () -> Unit) {
                 }
             }
         }
+    }
+    if (guide && lesson != null) {
+        var solution by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { guide = false },
+            confirmButton = { TextButton({ guide = false }) { Text("شروع کار") } },
+            dismissButton = { TextButton({ solution = !solution }) { Text(if (solution) "پنهان کردن راه‌حل" else "نمایش راه‌حل") } },
+            title = { Text(lesson.title) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("مسئله: ${lesson.problem}")
+                    Text("هدف: ${lesson.goal}")
+                    Text("قطعات: ${lesson.parts}")
+                    Text("برای سیم‌کشی دو ترمینال را پشت سر هم لمس کنید، سپس «ارزیابی» را بزنید.")
+                    if (solution) Text(lesson.steps, fontWeight = FontWeight.Bold)
+                }
+            },
+        )
+    }
+    report?.let { checks ->
+        val passed = checks.count { it.passed }
+        AlertDialog(
+            onDismissRequest = { report = null },
+            confirmButton = { TextButton({ report = null }) { Text("ادامه") } },
+            dismissButton = { TextButton({ cab = lesson!!.start(); report = null }) { Text("شروع دوبارهٔ درس") } },
+            title = { Text("گزارش عملکرد: $passed از ${checks.size}") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    checks.forEach { Text((if (it.passed) "✅ " else "❌ ") + it.title) }
+                }
+            },
+        )
     }
     menu?.let { k ->
         AlertDialog(
