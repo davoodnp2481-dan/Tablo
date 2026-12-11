@@ -145,7 +145,23 @@ fun Cabinet.layout(): List<List<P>?> {
         val line = listOf(pu, P(pu.x, mid), P(pd.x, mid), pd)
         return if (up == a) line else line.reversed()
     }
-    val paths = allWires().map { w -> (stacked(w) ?: path(w) ?: direct(w))?.let { simplify(it) } }
+    // bench wiring: leave each screw straight, run in level and plumb lines
+    fun open(w: Link): List<P>? {
+        val a = point(w.a, w.at) ?: return null
+        val b = point(w.b, w.bt) ?: return null
+        fun out(id: Int, p: P) = item(id)!!.let { if (p.y < it.y + it.h / 2f) -1 else 1 }
+        val da = out(w.a, a)
+        val db = out(w.b, b)
+        val ya = a.y + da * 25
+        val yb = b.y + db * 25
+        if (da == db) {
+            val y = if (da < 0) minOf(ya, yb) else maxOf(ya, yb)
+            return listOf(a, P(a.x, y), P(b.x, y), b)
+        }
+        val x = (a.x + b.x) / 2
+        return listOf(a, P(a.x, ya), P(x, ya), P(x, yb), P(b.x, yb), b)
+    }
+    val paths = allWires().map { w -> (stacked(w) ?: if (bench) open(w) else path(w) ?: direct(w))?.let { simplify(it) } }
     fun key(m: P, n: P) = if (m.y == n.y) true to m.y else false to m.x
     val lanes = HashMap<Pair<Boolean, Float>, MutableList<Int>>()
     paths.forEachIndexed { i, p ->

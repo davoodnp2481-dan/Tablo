@@ -47,7 +47,7 @@ fun StartScreen(
     var showCabinet by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     if (showCabinet) {
         androidx.activity.compose.BackHandler { showCabinet = false }
-        com.industrial.simulator.cabinet.CabinetScreen { showCabinet = false }
+        com.industrial.simulator.cabinet.WorkshopScreen { showCabinet = false }
         return
     }
 
@@ -86,7 +86,7 @@ fun StartScreen(
         }
         item { HomeCard(Icons.Filled.School, "شناخت قطعات", "تصویر، کاربرد و ترمینال‌ها", Color(0xFF2E7D32)) { showParts = true } }
         item { HomeCard(Icons.Filled.School, "پروژه‌های کارگاهی", "آموزش، سیم‌کشی و ارزیابی", Color(0xFFB23A48)) { showLessons = true } }
-        item { HomeCard(Icons.Filled.Dashboard, "استودیوی تابلو", "جانمایی قطعات، ریل و داکت", Color(0xFF6A4C93)) { showCabinet = true } }
+        item { HomeCard(Icons.Filled.Dashboard, "کارگاه برق", "تابلو برق یا میز کار", Color(0xFF6A4C93)) { showCabinet = true } }
         item { HomeCard(Icons.Filled.Add, "طراحی و شبیه‌سازی", "ساخت مدار فرمان و قدرت", Color(0xFFE67E00)) { showNew = true } }
         item { HomeCard(Icons.Filled.Description, "پروژه‌های آموزشی", "مدارهای آمادهٔ راه‌اندازی موتور", Color(0xFF135D8C)) { showSamples = true } }
         item { HomeCard(Icons.Filled.FolderOpen, "باز کردن پروژه", "ادامهٔ کار ذخیره‌شده", Color(0xFF546E7A), onOpen) }

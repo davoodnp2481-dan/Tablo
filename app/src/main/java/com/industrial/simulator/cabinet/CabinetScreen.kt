@@ -49,6 +49,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -58,15 +60,16 @@ import com.industrial.simulator.simulation.SimResult
 import com.industrial.simulator.simulation.SimulationEngine
 
 @Composable
-fun CabinetScreen(lesson: Lesson? = null, onBack: () -> Unit) {
+fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> Unit) {
+    var doorOpen by remember { mutableStateOf(true) }
     // each lesson is saved on its own, so the free design is never overwritten
-    val key = if (lesson == null) "c3" else "lesson_${lesson.name}"
+    val key = if (bench) "bench" else if (lesson == null) "c3" else "lesson_${lesson.name}"
     var guide by remember { mutableStateOf(lesson != null) }
     var report by remember { mutableStateOf<List<Check>?>(null) }
     val context = LocalContext.current
     val prefs = context.getSharedPreferences("cabinet", Context.MODE_PRIVATE)
     var cab by remember {
-        mutableStateOf(runCatching { Json.decodeFromString<Cabinet>(prefs.getString(key, "")!!) }.getOrElse { lesson?.start() ?: Cabinet() })
+        mutableStateOf(runCatching { Json.decodeFromString<Cabinet>(prefs.getString(key, "")!!) }.getOrElse { lesson?.start() ?: if (bench) Cabinet(width = 1000, height = 480, bench = true) else Cabinet() })
     }
     var sel by remember { mutableStateOf<Int?>(null) }
     var wireFrom by remember { mutableStateOf<Pair<Int, String>?>(null) }
@@ -94,7 +97,13 @@ fun CabinetScreen(lesson: Lesson? = null, onBack: () -> Unit) {
     var picked by remember { mutableStateOf<Link?>(null) }
     var settings by remember { mutableStateOf(false) }
     LaunchedEffect(cab) { prefs.edit().putString(key, Json.encodeToString(cab)).apply() }
-    val box = ImageBitmap.imageResource(R.drawable.cab_box)
+    fun load(n: String) = ImageBitmap.imageResource(context.resources, context.resources.getIdentifier("cab_$n", "drawable", context.packageName))
+    val art = remember { load(if (bench) "bench" else "open") }
+    val closed = remember { load("closed") }
+    val extra = remember { listOf("lampf", "lampb", "voltf", "voltb", "mccbon", "mccboff", "rcdon", "rcdoff").associateWith { load(it) } }
+    val door by animateFloatAsState(if (doorOpen) 1f else 0f, tween(800))
+    // mounting area inside the background picture: x, y, width, height as fractions of the picture
+    val plate = if (bench) floatArrayOf(173f / 1536, 42f / 1024, 1191f / 1536, 573f / 1024) else floatArrayOf(162f / 1536, 130f / 1024, 634f / 1536, 732f / 1024)
     val railImg = ImageBitmap.imageResource(R.drawable.cab_rail)
     val ductImg = ImageBitmap.imageResource(R.drawable.cab_duct)
     val pictures = remember { listOf("contactor", "aux", "thermal", "ebar", "nbar", "term", "gland", "cable1", "cable3", "copper",
@@ -103,20 +112,25 @@ fun CabinetScreen(lesson: Lesson? = null, onBack: () -> Unit) {
     } }
 
     // the mounting plate inside the enclosure picture spans x 195..1043, y 156..1087 px
-    fun total() = cab.width + (cab.panels - 1) * cab.step
-    fun pxPerMm() = minOf(view.width / (total() + cab.width * (box.width / 848f - 1)), view.height / (cab.height * box.height / 931f)) * zoom
+    // size of the background picture in millimetres
+    fun picW() = cab.width / plate[2]
+    fun picH() = cab.height / plate[3]
+    fun pxPerMm() = minOf(view.width / (picW() + (cab.panels - 1) * cab.step), view.height / picH()) * zoom
     fun origin(): Offset {
         val s = pxPerMm()
-        return Offset((view.width - total() * s) / 2, (view.height - cab.height * s) / 2) + pan
+        val w = picW() + (cab.panels - 1) * cab.step
+        return Offset((view.width - w * s) / 2 + plate[0] * picW() * s, (view.height - picH() * s) / 2 + plate[1] * picH() * s) + pan
     }
     fun toMm(p: Offset) = (p - origin()) / pxPerMm()
     fun hit(p: Offset): Item? {
+        if (!doorOpen) return null
         val m = toMm(p)
         return cab.items.filter { m.x >= it.x && m.x <= it.x + it.w && m.y >= it.y && m.y <= it.y + it.h }
             .maxByOrNull { if (it.kind == Kind.AUX) 5 else if (it.kind == Kind.CONTACTOR) 4 else if (it.kind == Kind.DUCT) 0 else if (it.kind == Kind.RAIL) 1 else 3 }
     }
 
     fun pin(p: Offset): Pair<Int, String>? {
+        if (!doorOpen) return null
         val m = toMm(p)
         return cab.items.flatMap { i -> cab.names(i).map { i.id to it } }
             .mapNotNull { k -> cab.point(k.first, k.second)?.let { k to kotlin.math.hypot(it.x - m.x, it.y - m.y) } }
@@ -146,9 +160,10 @@ fun CabinetScreen(lesson: Lesson? = null, onBack: () -> Unit) {
                     }
                 }) { Text("عیب‌یابی") }
             }
-            TextButton({ cab = cab.addPanel(); zoom = 1f; pan = Offset.Zero }) { Text("تابلوی جدید") }
+            if (!bench) TextButton({ cab = cab.addPanel(); zoom = 1f; pan = Offset.Zero }) { Text("تابلوی جدید") }
             TextButton({ zoom = 1f; pan = Offset.Zero }) { Text("نمای کامل") }
-            Kind.values().forEach { k ->
+            if (!bench) TextButton({ doorOpen = !doorOpen; sel = null; wireFrom = null; picked = null }) { Text(if (doorOpen) "بستن درب" else "باز کردن درب") }
+            Kind.values().filter { !bench || it != Kind.DUCT }.forEach { k ->
                 OutlinedButton({
                     val next = cab.add(k, cab.item(sel)?.let { it.rail ?: it.id }, cab.panelOf(toMm(Offset(view.width / 2f, view.height / 2f)).x))
                     if (next == cab) Toast.makeText(context, if (k.isAccessory) "ابتدا کنتاکتور آزاد روی ریل افقی بگذارید" else "ابتدا ریلی با جای خالی اضافه کنید", Toast.LENGTH_SHORT).show()
@@ -180,7 +195,7 @@ fun CabinetScreen(lesson: Lesson? = null, onBack: () -> Unit) {
                 TextButton({ cab = cab.paint(wire, c); picked = wire.copy(color = c) }) { Text(title) }
             }
         }
-        val motion = cab.items.filter { it.kind == Kind.CONTACTOR || it.kind == Kind.MCB1 || it.kind == Kind.MCB3 }.associate { i ->
+        val motion = cab.items.filter { it.kind in listOf(Kind.CONTACTOR, Kind.MCB1, Kind.MCB3, Kind.MCCB, Kind.RCD) }.associate { i ->
             i.id to key(i.id) {
                 val moved = if (i.kind == Kind.CONTACTOR) "${i.id}c" in (result?.coilsOn ?: emptySet()) else "${i.id}" in latched
                 animateFloatAsState(if (moved) 1f else 0f, tween(180)).value
@@ -211,7 +226,13 @@ fun CabinetScreen(lesson: Lesson? = null, onBack: () -> Unit) {
                                     else -> latched = latched + key
                                 }
                             }
-                            if (kind == Kind.MCB1 || kind == Kind.MCB3) latched = if (key in latched) latched - key else latched + key
+                            if (kind == Kind.MCB1 || kind == Kind.MCB3 || kind == Kind.MCCB || kind == Kind.RCD) {
+                                val both = setOf(key, "${key}n")
+                                val m = toMm(down.position)
+                                // the TEST button of the RCD trips it at once
+                                val test = kind == Kind.RCD && target != null && (m.x - target.x) / target.w > 0.66f && (m.y - target.y) / target.h in 0.2f..0.34f
+                                latched = if (test || key !in latched) latched + both else latched - both
+                            }
                         }
                         val m0 = toMm(down.position)
                         var held = 0L
@@ -276,9 +297,25 @@ fun CabinetScreen(lesson: Lesson? = null, onBack: () -> Unit) {
                     withTransform({ translate(o.x, o.y); scale(pxPerMm() / u, pxPerMm() / u, Offset.Zero) }) {
                         val kx = cab.width * u / 848f
                         val ky = cab.height * u / 931f
+                        fun back(img: ImageBitmap, n: Int, from: Float, to: Float, squeeze: Float, hinge: Float) {
+                            val kw = picW() * u / img.width
+                            val kh = picH() * u / img.height
+                            val x0 = n * cab.step * u - plate[0] * picW() * u
+                            val sx = (img.width * from).toInt()
+                            val sw = (img.width * to).toInt() - sx
+                            val px = x0 + img.width * hinge * kw
+                            withTransform({ scale(squeeze, 1f, Offset(px, 0f)) }) {
+                                drawImage(img, IntOffset(sx, 0), IntSize(sw, img.height), IntOffset((x0 + sx * kw).toInt(), (-plate[1] * picH() * u).toInt()),
+                                    IntSize((sw * kw).toInt(), (picH() * u).toInt()))
+                            }
+                        }
+                        val hingeAt = 878f / 1536
                         repeat(cab.panels) { n ->
-                            drawImage(box, dstOffset = IntOffset((n * cab.step * u - 195 * kx).toInt(), (-156 * ky).toInt()),
-                                dstSize = IntSize((box.width * kx).toInt(), (box.height * ky).toInt()))
+                            if (bench) back(art, n, 0f, 1f, 1f, 0f)
+                            else {
+                                back(art, n, 0f, hingeAt, 1f, 0f)
+                                if (door > 0.5f) back(art, n, hingeAt, 1f, door * 2 - 1, hingeAt)
+                            }
                         }
                         val bad = cab.conflicts() + cab.outside()
                         fun picture(name: String, cx: Float, cy: Float, w: Float, h: Float, angle: Float) =
@@ -297,6 +334,7 @@ fun CabinetScreen(lesson: Lesson? = null, onBack: () -> Unit) {
                             paths.forEachIndexed { n, found ->
                                 if (n >= links.size) return@forEachIndexed
                                 // without a duct route the connection is still shown, dashed
+                                if (!bench && door <= 0.01f) return@forEachIndexed
                                 val p = found ?: listOfNotNull(cab.point(links[n].a, links[n].at), cab.point(links[n].b, links[n].bt))
                                 if (p.size < 2) return@forEachIndexed
                                 val shape = rounded(p, u)
@@ -334,7 +372,22 @@ fun CabinetScreen(lesson: Lesson? = null, onBack: () -> Unit) {
                                 Kind.EBAR -> "ebar"
                                 else -> null
                             }
-                            when {
+                            if (i.kind.isDoor) {
+                                if (bench || door > 0.95f) {
+                                    val back = extra.getValue(if (i.kind == Kind.LAMP) "lampb" else "voltb")
+                                    drawImage(back, dstOffset = IntOffset(at.x.toInt(), at.y.toInt()), dstSize = IntSize(sz.width.toInt(), sz.height.toInt()))
+                                }
+                            } else if (i.kind == Kind.MCCB || i.kind == Kind.RCD) {
+                                val off = motion[i.id] ?: 0f
+                                val base = if (i.kind == Kind.MCCB) "mccb" else "rcd"
+                                // smooth cross-fade between the supplied on and off pictures
+                                for ((name, alpha) in listOf("${base}on" to 1f, "${base}off" to off))
+                                    drawImage(extra.getValue(name), dstOffset = IntOffset(at.x.toInt(), at.y.toInt()), dstSize = IntSize(sz.width.toInt(), sz.height.toInt()), alpha = alpha)
+                            } else if (i.kind == Kind.TERMINAL && i.tint > 0) {
+                                val c = terminalColors[i.tint]
+                                drawImage(pictures.getValue("term"), dstOffset = IntOffset(at.x.toInt(), at.y.toInt()), dstSize = IntSize(sz.width.toInt(), sz.height.toInt()),
+                                    colorFilter = ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(0f, c.red, 0f, 0f, 0f, 0f, c.green, 0f, 0f, 0f, 0f, c.blue, 0f, 0f, 0f, 0f, 0f, 0f, 1f, 0f))))
+                            } else when {
                                 i.kind == Kind.RAIL || i.kind == Kind.DUCT -> withTransform({
                                     if (i.vertical) { translate(at.x + sz.width, at.y); rotate(90f, Offset.Zero) } else translate(at.x, at.y)
                                 }) {
@@ -378,6 +431,41 @@ fun CabinetScreen(lesson: Lesson? = null, onBack: () -> Unit) {
                             if (i.id == sel) drawRect(Color(0xFFE67E00), at, sz, style = Stroke(20f))
                         }
                         if (!wired) wires()
+                        if (!bench && door <= 0.5f) repeat(cab.panels) { n ->
+                            // the closed door swings about its right-hand hinges and covers the inside
+                            val kw = cab.width * u / (808f / 1230)
+                            val kh = cab.height * u / (916f / 1280)
+                            val x0 = n * cab.step * u - kw * 219f / 1230
+                            withTransform({ scale(1 - door * 2, 1f, Offset(x0 + kw * 1130f / 1230, 0f)) }) {
+                                drawImage(closed, dstOffset = IntOffset(x0.toInt(), (-kh * 156f / 1280).toInt()), dstSize = IntSize(kw.toInt(), kh.toInt()))
+                            }
+                        }
+                        // lamps and meters: back view on the open door, face on the closed one
+                        cab.items.filter { it.kind.isDoor }.forEach { i ->
+                            val on = "${i.id}" in (result?.coilsOn ?: emptySet())
+                            val volts = if (on) "220.0" else if ("${i.id}" in (result?.burnt ?: emptySet())) "380.0" else "0.0"
+                            if (!bench && door > 0.05f) return@forEach
+                            val left = cab.panelOf(i.x + i.w / 2f) * cab.step
+                            // on the bench the face is shown above the part; on a door it is mirrored
+                            val fx = if (bench) i.x.toFloat() else left + (1 - (i.x - left - cab.width * 1.19f) / (cab.width * 0.87f)) * cab.width - i.w
+                            val fy = if (bench) i.y - i.h - 15f else i.y.toFloat()
+                            val at = Offset(fx * u, fy * u)
+                            val w = i.w * u * 1f
+                            val h = i.h * u * 1f
+                            if (i.kind == Kind.LAMP && on) drawCircle(Color(0x99FF1744), w * 0.8f, at + Offset(w / 2, h / 2))
+                            drawImage(extra.getValue(if (i.kind == Kind.LAMP) "lampf" else "voltf"), dstOffset = IntOffset(at.x.toInt(), at.y.toInt()), dstSize = IntSize(w.toInt(), h.toInt()))
+                            if (i.kind == Kind.VOLT) {
+                                drawRect(Color.Black, at + Offset(w * 0.16f, h * 0.28f), Size(w * 0.64f, h * 0.33f))
+                                val paint = android.graphics.Paint().apply {
+                                    color = android.graphics.Color.RED
+                                    textAlign = android.graphics.Paint.Align.CENTER
+                                    textSize = h * 0.22f
+                                    typeface = android.graphics.Typeface.MONOSPACE
+                                    isFakeBoldText = true
+                                }
+                                drawContext.canvas.nativeCanvas.drawText(volts, at.x + w * 0.48f, at.y + h * 0.52f, paint)
+                            }
+                        }
                         // energized contactors are outlined in green, tripped or switched-off parts in red
                         result?.let { r ->
                             cab.items.forEach { i ->
@@ -386,7 +474,7 @@ fun CabinetScreen(lesson: Lesson? = null, onBack: () -> Unit) {
                             }
                         }
                         if (wireFrom != null) cab.items.forEach { i ->
-                            cab.names(i).forEach { name ->
+                            if (door > 0.95f || bench) cab.names(i).forEach { name ->
                                 cab.point(i.id, name)?.let { drawCircle(if (wireFrom == i.id to name) Color(0xFFE67E00) else Color(0x8800C853), 25f, Offset(it.x * u, it.y * u)) }
                             }
                         }
@@ -408,6 +496,9 @@ fun CabinetScreen(lesson: Lesson? = null, onBack: () -> Unit) {
                                 TextButton({ cab = cab.cable(item.id, 1) }) { Text("تکفاز") }
                             }
                             TextButton({ cab = cab.cut(item.id) }) { Text("قطع سیم‌ها") }
+                            if (item.kind == Kind.TERMINAL) TextButton({
+                                cab = cab.copy(items = cab.items.map { if (it.id == item.id) it.copy(tint = (it.tint + 1) % terminalColors.size) else it })
+                            }) { Text("رنگ") }
                             if (item.kind == Kind.RAIL || item.kind == Kind.DUCT) {
                                 TextButton({ cab = cab.resize(item.id, 25) }) { Text("بلندتر") }
                                 TextButton({ cab = cab.resize(item.id, -25) }) { Text("کوتاه‌تر") }
@@ -557,6 +648,9 @@ private fun DrawScope.sunkBlock(at: Offset, size: Size, depth: Float) {
     drawRect(lerp(Color(0xFF2461C4), Color(0xFF0F2C5E), depth), at + inset, face)
     drawRect(lerp(Color(0xFF8DB4F2), Color(0xFF1B3D78), depth), at + inset, Size(face.width, face.height * 0.14f))
 }
+
+/** Terminal block colours: original green, grey, blue (neutral), yellow, beige, red. */
+private val terminalColors = listOf(Color.Green, Color(0xFFB0B4B8), Color(0xFF2979FF), Color(0xFFFFD600), Color(0xFFE0C9A6), Color(0xFFE53935))
 
 /** Component art from the animated view, fitted to the footprint (drawing units = 0.1 mm). */
 private fun DrawScope.part(kind: Kind, off: Float) {

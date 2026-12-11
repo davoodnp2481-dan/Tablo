@@ -11,14 +11,19 @@ enum class Kind(val title: String, val w: Int, val h: Int, private val px: Strin
     AUX("کنتاکت کمکی", 36, 40, "172,62,1142,1122", "13:317,368 21:543,368 33:769,368 41:1000,368 14:317,885 22:543,885 34:769,885 42:1000,885"),
     THERMAL("بی‌متال", 51, 66, "188,18,1090,1190", "97:330,835 98:540,835 95:750,835 96:955,835 2:385,1000 4:637,1000 6:890,1000"),
     TIMER("تایمر", 74, 80, "0,0,100,100", "A1:25,12 15:75,12 A2:20,88 16:50,88 18:80,88"),
-    TERMINAL("ترمینال", 18, 50, "240,12,787,1520", "a:512,345 b:512,1145"),
+    TERMINAL("ترمینال", 7, 45, "240,12,787,1520", "a:512,345 b:512,1145"),
     NBAR("شینه نول", 150, 25, "50,183,2122,531", "N1:333,330 N2:545,330 N3:761,330 N4:976,330 N5:1192,330 N6:1408,330 N7:1624,330 N8:1838,330"),
     EBAR("شینه ارت", 150, 30, "66,138,2110,545", "PE1:298,336 PE2:492,336 PE3:727,336 PE4:973,336 PE5:1204,336 PE6:1445,336 PE7:1678,336 PE8:1878,336"),
     GLAND("کابل برق", 60, 34),
     START("استارت", 40, 40, "0,0,100,100", "13:50,15 14:50,85"),
-    STOP("استپ", 40, 40, "0,0,100,100", "11:50,15 12:50,85");
+    STOP("استپ", 40, 40, "0,0,100,100", "11:50,15 12:50,85"),
+    MCCB("کلید کمپکت", 105, 160, "190,30,1010,1285", "1:343,105 3:600,105 5:860,105 2:345,1198 4:600,1198 6:860,1198"),
+    RCD("محافظ جان", 36, 62, "250,20,975,1260", "1:437,143 N:790,143 2:437,1108 N2:790,1108"),
+    LAMP("چراغ سیگنال", 40, 40, "825,135,1535,820", "x1:870,495 x2:875,665"),
+    VOLT("ولت‌متر", 72, 88, "878,90,1535,892", "L:1320,672 N:1376,670");
 
-    val isDevice get() = this in listOf(MCB1, MCB3, CONTACTOR, TIMER, TERMINAL)
+    val isDevice get() = this in listOf(MCB1, MCB3, CONTACTOR, TIMER, TERMINAL, MCCB, RCD)
+    val isDoor get() = this == LAMP || this == VOLT
     val isAccessory get() = this == AUX || this == THERMAL
 
     /** Terminal name to position as a fraction of the footprint. */
@@ -40,6 +45,8 @@ data class Item(
     val cable: Int = 0,
     /** Free end of the cable, relative to its hole. */
     val ex: Int = 0, val ey: Int = 120,
+    /** Terminal block colour index. */
+    val tint: Int = 0,
 ) {
     private val span get() = if (kind == Kind.RAIL || kind == Kind.DUCT) length else kind.w
     val w get() = if (vertical) kind.h else span
@@ -55,11 +62,13 @@ data class Cabinet(
     val width: Int = 400, val height: Int = 500, val deviceGap: Int = 0,
     val items: List<Item> = emptyList(), val wires: List<Link> = emptyList(),
     val panels: Int = 1, val removed: Set<String> = emptySet(),
+    /** Open work bench instead of an enclosure: rails only, no ducts. */
+    val bench: Boolean = false,
 ) {
     fun item(id: Int?) = items.firstOrNull { it.id == id }
     /** Panels stand side by side; items use one shared millimetre coordinate system. */
-    val step get() = width + width / 2
-    fun panelOf(x: Float) = ((x + width / 4) / step).toInt().coerceIn(0, panels - 1)
+    val step get() = width * 11 / 5
+    fun panelOf(x: Float) = ((x + width / 8) / step).toInt().coerceIn(0, panels - 1)
     private fun panelOf(i: Item) = panelOf(i.x + i.w / 2f)
 
     fun addPanel() = copy(panels = panels + 1)
@@ -74,9 +83,9 @@ data class Cabinet(
 
     fun paint(l: Link, color: String) = copy(wires = wires.map { if (it == l) it.copy(color = color) else it })
 
-    private val solid get() = items.filter { it.kind != Kind.RAIL && it.kind != Kind.GLAND && it.kind != Kind.AUX }
+    private val solid get() = items.filter { it.kind != Kind.RAIL && it.kind != Kind.GLAND && it.kind != Kind.AUX && !it.kind.isDoor }
 
-    fun outside() = items.filter { it.kind != Kind.GLAND && (it.x < panelOf(it) * step || it.y < 0 || it.x + it.w > panelOf(it) * step + width || it.y + it.h > height) }.map { it.id }.toSet()
+    fun outside() = items.filter { it.kind != Kind.GLAND && !it.kind.isDoor && (it.x < panelOf(it) * step || it.y < 0 || it.x + it.w > panelOf(it) * step + width || it.y + it.h > height) }.map { it.id }.toSet()
 
     fun conflicts(): Set<Int> {
         val bad = mutableSetOf<Int>()
@@ -181,6 +190,8 @@ data class Cabinet(
                 wires.filterNot { (it.a == c.id && it.at in listOf("2", "4", "6")) || (it.b == c.id && it.bt in listOf("2", "4", "6")) }).follow()
         }
         if (kind == Kind.GLAND) return copy(items = items + Item(id, kind, left + 60 + 40 * (n % 7), height - 40, cable = 1))
+        // lamps and meters start on the inner face of the open door
+        if (kind.isDoor) return copy(items = items + Item(id, kind, left + width * 13 / 10 + 100 * (n % 2), 60 + 110 * (n / 2)))
         if (!kind.isDevice) return copy(items = items + Item(id, kind, left + 30, 40 + 120 * items.count { it.kind == kind && panelOf(it) == panel }, minOf(kind.w, width - 60)))
         for (r in items.filter { it.kind == Kind.RAIL }.filter { panelOf(it) == panel || it.id == preferred }.sortedBy { it.id != preferred }) {
             val start = if (r.vertical) r.y else r.x
@@ -255,7 +266,8 @@ data class Cabinet(
                     k == Kind.NBAR || (k == Kind.GLAND && n == "N") -> "blue"
                     k == Kind.EBAR || (k == Kind.GLAND && n == "PE") -> "pe"
                     k == Kind.GLAND -> mapOf("L" to "brown", "L1" to "brown", "L2" to "black", "L3" to "grey")[n]
-                    k in listOf(Kind.MCB1, Kind.MCB3, Kind.CONTACTOR, Kind.THERMAL) -> mapOf("1" to "brown", "2" to "brown", "3" to "black", "4" to "black", "5" to "grey", "6" to "grey")[n]
+                    k == Kind.RCD && n.startsWith("N") -> "blue"
+                    k in listOf(Kind.MCCB, Kind.RCD, Kind.MCB1, Kind.MCB3, Kind.CONTACTOR, Kind.THERMAL) -> mapOf("1" to "brown", "2" to "brown", "3" to "black", "4" to "black", "5" to "grey", "6" to "grey")[n]
                     else -> null
                 } ?: continue
                 net.getOrPut(find("$id:$n")) { mutableSetOf() }.add(tag)

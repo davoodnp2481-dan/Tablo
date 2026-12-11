@@ -30,6 +30,12 @@ fun Cabinet.toProject(stopped: Set<Int> = emptySet()): Project {
             Kind.TIMER -> TerminalRef(comp("$id", "T$id", "timer_unit"), n)
             Kind.MCB1 -> TerminalRef(comp("$id", "Q$id", "mcb1"), n)
             Kind.MCB3 -> TerminalRef(comp("$id", "Q$id", "mcb3"), n)
+            Kind.MCCB -> TerminalRef(comp("$id", "Q$id", "mcb3"), n)
+            Kind.RCD -> if (n.startsWith("N")) TerminalRef(comp("${id}n", "QN$id", "mcb1"), if (n == "N") "1" else "2")
+                else TerminalRef(comp("$id", "Q$id", "mcb1"), n)
+            // lamp and voltmeter load the circuit like a 220 V coil
+            Kind.LAMP -> TerminalRef(comp("$id", "H$id", "coil"), if (n == "x1") "A1" else "A2")
+            Kind.VOLT -> TerminalRef(comp("$id", "V$id", "coil"), if (n == "L") "A1" else "A2")
             Kind.TERMINAL -> TerminalRef(comp("$id", "X$id", "terminal"), if (n == "a") "1" else "2")
             Kind.NBAR, Kind.EBAR -> TerminalRef(comp("$id", "B$id", "terminal"), "1")
             Kind.START -> TerminalRef(comp("$id", "S$id", "pb_no"), n)
