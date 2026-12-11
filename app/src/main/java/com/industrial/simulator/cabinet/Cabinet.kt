@@ -14,7 +14,7 @@ enum class Kind(val title: String, val w: Int, val h: Int, private val px: Strin
     TERMINAL("ترمینال", 18, 50, "240,12,787,1520", "a:512,345 b:512,1145"),
     NBAR("شینه نول", 150, 25, "50,183,2122,531", "N1:333,330 N2:545,330 N3:761,330 N4:976,330 N5:1192,330 N6:1408,330 N7:1624,330 N8:1838,330"),
     EBAR("شینه ارت", 150, 30, "66,138,2110,545", "PE1:298,336 PE2:492,336 PE3:727,336 PE4:973,336 PE5:1204,336 PE6:1445,336 PE7:1678,336 PE8:1878,336"),
-    GLAND("حفرهٔ کابل", 24, 24),
+    GLAND("کابل برق", 60, 34),
     START("استارت", 40, 40, "0,0,100,100", "13:50,15 14:50,85"),
     STOP("استپ", 40, 40, "0,0,100,100", "11:50,15 12:50,85");
 
@@ -48,7 +48,7 @@ data class Item(
 }
 
 @Serializable
-data class Link(val a: Int, val at: String, val b: Int, val bt: String, val color: String? = null)
+data class Link(val a: Int, val at: String, val b: Int, val bt: String, val color: String? = null, val broken: Boolean = false)
 
 @Serializable
 data class Cabinet(
@@ -93,7 +93,7 @@ data class Cabinet(
     fun point(id: Int, name: String): P? {
         val i = item(id) ?: return null
         if (i.kind == Kind.GLAND) {
-            val inner = (i.y + i.h / 2).toFloat()
+            val inner = if (i.y > height / 2) i.y.toFloat() else (i.y + i.h).toFloat()
             if (name == "link") return P(i.x + i.w / 2f, inner)
             val k = cores(i).indexOf(name)
             if (k < 0) return null
@@ -105,7 +105,7 @@ data class Cabinet(
         return P(i.x + fx * i.w, i.y + fy * i.h)
     }
 
-    fun cores(g: Item) = when (g.cable) { 3 -> listOf("L1", "L2", "L3", "N", "PE"); 1 -> listOf("L", "N"); else -> emptyList() }
+    fun cores(g: Item) = when (g.cable) { 3 -> listOf("L1", "L2", "L3", "N", "PE"); 1 -> listOf("L", "N", "PE"); else -> emptyList() }
 
     /** Terminals that can take a wire (contactor outputs are taken when a thermal relay is plugged in). */
     fun names(i: Item): List<String> {
@@ -180,7 +180,7 @@ data class Cabinet(
             return copy(items = items + Item(id, kind, 0, 0, host = c.id), wires = if (kind != Kind.THERMAL) wires else
                 wires.filterNot { (it.a == c.id && it.at in listOf("2", "4", "6")) || (it.b == c.id && it.bt in listOf("2", "4", "6")) }).follow()
         }
-        if (kind == Kind.GLAND) return copy(items = items + Item(id, kind, left + 60 + 40 * (n % 7), height - 40))
+        if (kind == Kind.GLAND) return copy(items = items + Item(id, kind, left + 60 + 40 * (n % 7), height - 40, cable = 1))
         if (!kind.isDevice) return copy(items = items + Item(id, kind, left + 30, 40 + 120 * items.count { it.kind == kind && panelOf(it) == panel }, minOf(kind.w, width - 60)))
         for (r in items.filter { it.kind == Kind.RAIL }.filter { panelOf(it) == panel || it.id == preferred }.sortedBy { it.id != preferred }) {
             val start = if (r.vertical) r.y else r.x

@@ -131,7 +131,21 @@ fun Cabinet.layout(): List<List<P>?> {
         val mid = (a.y + b.y) / 2
         return listOf(a, P(a.x, mid), P(b.x, mid), b)
     }
-    val paths = allWires().map { w -> (path(w) ?: direct(w))?.let { simplify(it) } }
+    // terminals of two parts stacked close together are joined without going through a duct
+    fun stacked(w: Link): List<P>? {
+        val a = item(w.a) ?: return null
+        val b = item(w.b) ?: return null
+        val up = if (a.y < b.y) a else b
+        val down = if (up == a) b else a
+        if (a.id == b.id || down.y - (up.y + up.h) !in 0..30 || a.x >= b.x + b.w || b.x >= a.x + a.w) return null
+        val pu = point(up.id, if (up == a) w.at else w.bt) ?: return null
+        val pd = point(down.id, if (up == a) w.bt else w.at) ?: return null
+        if (pu.y < up.y + up.h / 2f || pd.y > down.y + down.h / 2f) return null
+        val mid = (up.y + up.h + down.y) / 2f
+        val line = listOf(pu, P(pu.x, mid), P(pd.x, mid), pd)
+        return if (up == a) line else line.reversed()
+    }
+    val paths = allWires().map { w -> (stacked(w) ?: path(w) ?: direct(w))?.let { simplify(it) } }
     fun key(m: P, n: P) = if (m.y == n.y) true to m.y else false to m.x
     val lanes = HashMap<Pair<Boolean, Float>, MutableList<Int>>()
     paths.forEachIndexed { i, p ->

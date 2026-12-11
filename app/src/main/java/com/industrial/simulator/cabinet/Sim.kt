@@ -6,7 +6,7 @@ import com.industrial.simulator.model.TerminalRef
 import com.industrial.simulator.model.Wire
 
 /** Builds the circuit that the existing simulation engine solves. Wire ids are "w<index in allWires>". */
-fun Cabinet.toProject(): Project {
+fun Cabinet.toProject(stopped: Set<Int> = emptySet()): Project {
     val comps = LinkedHashMap<String, Component>()
     fun comp(cid: String, ref: String, type: String) = comps.getOrPut(cid) { Component(cid, ref, type, 0f, 0f) }.id
     fun end(id: Int, n: String): TerminalRef? {
@@ -25,7 +25,8 @@ fun Cabinet.toProject(): Project {
                 TerminalRef(comp("${id}a$pole", "K${i.host}", if (no) "contact_no" else "contact_nc"),
                     if (no) (if (first) "13" else "14") else (if (first) "21" else "22"))
             }
-            Kind.THERMAL -> TerminalRef(comp("$id", "F$id", "thermal_unit"), n)
+            // a held STOP button separates terminal 96 from the relay's closed contact
+            Kind.THERMAL -> if (n == "96" && id in stopped) TerminalRef(comp("x$id", "X$id", "terminal"), "1") else TerminalRef(comp("$id", "F$id", "thermal_unit"), n)
             Kind.TIMER -> TerminalRef(comp("$id", "T$id", "timer_unit"), n)
             Kind.MCB1 -> TerminalRef(comp("$id", "Q$id", "mcb1"), n)
             Kind.MCB3 -> TerminalRef(comp("$id", "Q$id", "mcb3"), n)
@@ -38,6 +39,7 @@ fun Cabinet.toProject(): Project {
         }
     }
     val wires = allWires().mapIndexedNotNull { n, l ->
+        if (l.broken) return@mapIndexedNotNull null
         Wire("w$n", end(l.a, l.at) ?: return@mapIndexedNotNull null, end(l.b, l.bt) ?: return@mapIndexedNotNull null)
     }.toMutableList()
     // the thermal relay's blades sit inside contactor terminals 2, 4, 6

@@ -19,5 +19,7 @@ class LessonTest {
         val failed = wired.assess(Lesson.HOLD).filterNot { it.passed }
         assertTrue(failed.joinToString { it.title }, failed.isEmpty())
         assertTrue(c.assess(Lesson.HOLD).any { !it.passed })
+        val faulty = wired.injectFault(Lesson.HOLD)!!
+        assertTrue(faulty.assess(Lesson.HOLD).any { !it.passed })
     }
 }

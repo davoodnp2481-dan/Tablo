@@ -25,7 +25,7 @@ android {
         targetSdk = 34
         // Always increases with every build (minutes since 1970), as required for updates.
         versionCode = (System.currentTimeMillis() / 60000L).toInt()
-        versionName = "2.7.0"
+        versionName = "2.8.0"
     }
     // Release signing key comes from environment variables (GitHub Secrets) - it is NEVER stored in the repo.
     val releaseKeystore = System.getenv("KEYSTORE_FILE")?.let { file(it) }?.takeIf { it.exists() }
@@ -72,7 +72,5 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
 }
-
-tasks.withType<Test> { testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL } }
 
 tasks.withType<Test> { testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL } }

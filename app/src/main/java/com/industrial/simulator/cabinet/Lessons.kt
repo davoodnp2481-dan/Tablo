@@ -126,3 +126,23 @@ fun Cabinet.assess(lesson: Lesson): List<Check> {
     check("همهٔ سیم‌ها مسیر داکت دارند", wires.isNotEmpty() && layout().all { it != null })
     return checks
 }
+
+/** Hides an open circuit in one wire: only wires whose break really changes the behaviour qualify. */
+fun Cabinet.injectFault(lesson: Lesson): Cabinet? {
+    if (assess(lesson).any { !it.passed }) return null
+    return wires.indices.shuffled().asSequence()
+        .map { n -> copy(wires = wires.mapIndexed { i, l -> if (i == n) l.copy(broken = true) else l }) }
+        .firstOrNull { c -> c.assess(lesson).any { !it.passed } }
+}
+
+/** Offline, rule-based tutor. It only speaks about the fault the engine can prove. */
+fun Cabinet.hint(lesson: Lesson, level: Int): String {
+    val bad = wires.firstOrNull { it.broken } ?: return "خطای پنهانی در مدار نیست."
+    val symptom = assess(lesson).firstOrNull { !it.passed }?.title ?: "رفتار مدار را آزمایش کنید"
+    fun end(id: Int, n: String) = "${item(id)?.kind?.title} (ترمینال $n)"
+    return when (level) {
+        1 -> "علامت خطا: این مورد برقرار نیست: «$symptom».\nشبیه‌سازی را اجرا کنید و از کابل شروع کنید؛ ببینید هالهٔ زرد برق تا کجا ادامه دارد."
+        2 -> "بخش مشکل‌دار: سیم‌های ${end(bad.a, bad.at)} را بررسی کنید."
+        else -> "سیم بین ${end(bad.a, bad.at)} و ${end(bad.b, bad.bt)} قطع شده است. آن را لمس کنید و «تعویض سیم» را بزنید."
+    }
+}
