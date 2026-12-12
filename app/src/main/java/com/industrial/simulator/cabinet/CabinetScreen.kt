@@ -91,11 +91,6 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
     var prevOn by remember { mutableStateOf(emptySet<String>()) }
     var started by remember { mutableStateOf(false) }
     fun coach(vararg variants: String) { val t = variants.random(); coachText = t; teacher.say(t) }
-    fun coachWire(a: Int, b: Int) {
-        val x = cab.item(a)?.kind?.title ?: return
-        val y = cab.item(b)?.kind?.title ?: return
-        coach("سیم بین $x و $y وصل شد.", "یه اتصال تازه: $x به $y. بعدش حتماً آزمایشش کن.")
-    }
     var cat by remember { mutableStateOf(0) }
     var spin by remember { mutableStateOf(0f) }
     var lastTouch by remember { mutableStateOf<Pair<Int, Offset>?>(null) }
@@ -111,6 +106,11 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
         mutableStateOf(runCatching { Json.decodeFromString<Cabinet>(prefs.getString(key, "")!!) }.getOrElse { lesson?.start() ?: if (bench) Cabinet(width = 1000, height = 480, bench = true) else Cabinet() })
     }
     var sel by remember { mutableStateOf<Int?>(null) }
+    fun coachWire(a: Int, b: Int) {
+        val x = cab.item(a)?.kind?.title ?: return
+        val y = cab.item(b)?.kind?.title ?: return
+        coach("سیم بین $x و $y وصل شد.", "یه اتصال تازه: $x به $y. بعدش حتماً آزمایشش کن.")
+    }
     var wireFrom by remember { mutableStateOf<Pair<Int, String>?>(null) }
     var zoom by remember { mutableStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
