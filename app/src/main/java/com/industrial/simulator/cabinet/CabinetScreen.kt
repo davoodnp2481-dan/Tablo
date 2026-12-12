@@ -49,6 +49,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
@@ -77,6 +78,8 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
     var tester by remember { mutableStateOf(false) }
     var probe by remember { mutableStateOf<Pair<Int, String>?>(null) }
     var cat by remember { mutableStateOf(0) }
+    var spin by remember { mutableStateOf(0f) }
+    var lastTouch by remember { mutableStateOf<Pair<Int, Offset>?>(null) }
     var library by remember { mutableStateOf(false) }
     var touch by remember { mutableStateOf<Pair<Int, Offset>?>(null) }
     val haptic = LocalHapticFeedback.current
@@ -109,6 +112,7 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
             latched = r.latched
             burnt = r.burnt
             result = r
+            spin = (spin + 40f) % 360f
             delay(100)
         }
     }
@@ -121,24 +125,29 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
     val extra = remember { listOf("lampf", "lampb", "voltf", "voltb", "mccbon", "mccboff", "rcdon", "rcdoff").associateWith { load(it) } }
     val doors = (0 until cab.panels).map { n -> key(n) { animateFloatAsState(if (n in closedDoors) 0f else 1f, tween(800)).value } }
     fun dr(n: Int) = doors.getOrElse(n) { 1f }
+    val press by animateFloatAsState(if (touch != null) 1f else 0f, tween(90))
+    LaunchedEffect(touch) { if (touch != null) lastTouch = touch }
     // mounting area inside the background picture: x, y, width, height as fractions of the picture
     val plate = if (bench) floatArrayOf(173f / 1536, 42f / 1024, 1191f / 1536, 573f / 1024) else floatArrayOf(162f / 1536, 130f / 1024, 634f / 1536, 732f / 1024)
     val railImg = ImageBitmap.imageResource(R.drawable.cab_rail)
     val ductImg = ImageBitmap.imageResource(R.drawable.cab_duct)
     val pictures = remember { listOf("contactor", "aux", "thermal", "ebar", "nbar", "term", "gland", "cable1", "cable3", "copper",
-        "bxlamp", "bxss", "bxstart", "bxstop", "timer2", "tester", "start", "stop", "w_red", "w_brown", "w_black", "w_grey", "w_blue", "w_pe").associateWith {
-        ImageBitmap.imageResource(context.resources, when (it) { "start" -> R.drawable.pic_pb_start; "stop" -> R.drawable.pic_pb_stop; else -> context.resources.getIdentifier("cab_$it", "drawable", context.packageName) })
+        "bxlamp", "bxss", "bxstart", "bxstop", "timer2", "tester", "motor", "start", "stop", "w_red", "w_brown", "w_black", "w_grey", "w_blue", "w_pe").associateWith {
+        ImageBitmap.imageResource(context.resources, when (it) { "motor" -> R.drawable.motor_3ph; "start" -> R.drawable.pic_pb_start; "stop" -> R.drawable.pic_pb_stop; else -> context.resources.getIdentifier("cab_$it", "drawable", context.packageName) })
     } }
 
     // the mounting plate inside the enclosure picture spans x 195..1043, y 156..1087 px
     // size of the background picture in millimetres
     fun picW() = cab.width / plate[2]
     fun picH() = cab.height / plate[3]
-    fun pxPerMm() = minOf(view.width / (picW() + (cab.panels - 1) * cab.step), view.height / picH()) * zoom
+    // room left of the enclosure for the motor, and the floor below it
+    fun leftPad() = if (bench) 0f else 280f
+    fun extraH() = if (bench) 0f else cab.height * 0.45f
+    fun pxPerMm() = minOf(view.width / (picW() + (cab.panels - 1) * cab.step + leftPad()), view.height / (picH() + extraH())) * zoom
     fun origin(): Offset {
         val s = pxPerMm()
-        val w = picW() + (cab.panels - 1) * cab.step
-        return Offset((view.width - w * s) / 2 + plate[0] * picW() * s, (view.height - picH() * s) / 2 + plate[1] * picH() * s) + pan
+        val w = picW() + (cab.panels - 1) * cab.step + leftPad()
+        return Offset((view.width - w * s) / 2 + (leftPad() + plate[0] * picW()) * s, (view.height - (picH() + extraH()) * s) / 2 + plate[1] * picH() * s) + pan
     }
     fun toMm(p: Offset) = (p - origin()) / pxPerMm()
     fun hit(p: Offset): Item? {
@@ -209,6 +218,7 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
             "فرمان و قدرت" to listOf(Kind.CONTACTOR, Kind.AUX, Kind.TIMER, Kind.START, Kind.STOP),
             if (bench) "جعبه‌های میز کار" to listOf(Kind.BLAMP, Kind.BSS, Kind.BSTART, Kind.BSTOP) else "روی درب تابلو" to listOf(Kind.LAMP, Kind.VOLT),
             "اتصالات و منبع" to listOf(Kind.TERMINAL, Kind.NBAR, Kind.EBAR, Kind.GLAND),
+            "بار و ابزار" to listOf(Kind.MOTOR, Kind.PROBE),
         )
         if (library) Surface(tonalElevation = 6.dp, modifier = Modifier.fillMaxWidth()) {
             Column {
@@ -219,6 +229,11 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                 Row(Modifier.horizontalScroll(rememberScrollState()).height(92.dp)) {
                     groups[cat.coerceIn(0, groups.size - 1)].second.forEach { k ->
                         Column(Modifier.width(84.dp).clickable {
+                            if (k == Kind.PROBE) {
+                                tester = true; live = true; sel = null; library = false
+                                Toast.makeText(context, "سر فازمتر را روی ترمینال برق‌دار بگذارید (لمس ترمینال)", Toast.LENGTH_LONG).show()
+                                return@clickable
+                            }
                             val next = cab.add(k, cab.item(sel)?.let { it.rail ?: it.id }, cab.panelOf(toMm(Offset(view.width / 2f, view.height / 2f)).x))
                             val problem = when {
                                 bench && (k == Kind.DUCT && false || k.isDoor) -> "${k.title} فقط روی درب تابلو نصب می‌شود"
@@ -387,11 +402,17 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                             }
                         }
                         val hingeAt = 878f / 1536
+                        if (!bench) {
+                            // concrete floor under the enclosure and the motor
+                            val top = cab.height * 1.1f * u
+                            drawRect(Color(0xFFCDD1D4), Offset(-leftPad() * u, top), Size((picW() + (cab.panels - 1) * cab.step + leftPad()) * u, extraH() * u))
+                            drawRect(Color(0xFF9AA1A7), Offset(-leftPad() * u, top), Size((picW() + (cab.panels - 1) * cab.step + leftPad()) * u, 60f))
+                        }
                         repeat(cab.panels) { n ->
                             if (bench) back(art, n, 0f, 1f, 1f, 0f)
                             else {
                                 back(art, n, 0f, hingeAt, 1f, 0f)
-                                if (dr(n) > 0.5f) back(art, n, hingeAt, 1f, dr(n) * 2 - 1, hingeAt)
+                                if (dr(n) > 0.5f) back(art, n, hingeAt, 1f, (dr(n) * 2 - 1) * 0.62f, hingeAt)
                             }
                         }
                         val bad = cab.conflicts() + cab.outside()
@@ -456,6 +477,7 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                                 Kind.NBAR -> "nbar"
                                 Kind.EBAR -> "ebar"
                                 Kind.TIMER -> "timer2"
+                                Kind.MOTOR -> "motor"
                                 Kind.BLAMP -> "bxlamp"
                                 Kind.BSS -> "bxss"
                                 Kind.BSTART -> "bxstart"
@@ -505,15 +527,59 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                                         }
                                     }
                                 }
-                                i.kind == Kind.START || i.kind == Kind.STOP -> drawImage(
-                                    pictures.getValue(if (i.kind == Kind.START) "start" else "stop"),
-                                    dstOffset = IntOffset(at.x.toInt(), at.y.toInt()), dstSize = IntSize(sz.width.toInt(), sz.height.toInt()))
+                                i.kind == Kind.START || i.kind == Kind.STOP -> withTransform({
+                                    val pr = if (lastTouch?.first == i.id) press else 0f
+                                    scale(1f - 0.18f * pr, 1f - 0.18f * pr, Offset(at.x + sz.width / 2, at.y + sz.height / 2))
+                                }) {
+                                    drawImage(pictures.getValue(if (i.kind == Kind.START) "start" else "stop"),
+                                        dstOffset = IntOffset(at.x.toInt(), at.y.toInt()), dstSize = IntSize(sz.width.toInt(), sz.height.toInt()),
+                                        colorFilter = if (lastTouch?.first == i.id && press > 0.3f) ColorFilter.tint(Color(0x55000000), BlendMode.Darken) else null)
+                                }
                                 art != null -> picture(art, cx, cy, i.kind.w * 1f, i.kind.h * 1f, angle)
                                 else -> withTransform({
                                     translate(cx * u, cy * u)
                                     rotate(angle, Offset.Zero)
                                     translate(-i.kind.w * u / 2f, -i.kind.h * u / 2f)
                                 }) { part(i.kind, motion[i.id] ?: 0f) }
+                            }
+                            if (i.kind == Kind.MOTOR && "${i.id}" in (result?.active ?: emptySet())) {
+                                // spinning fan: blurred spokes turn while the motor runs
+                                val hub = Offset(at.x + sz.width * 0.5f, at.y + sz.height * 0.636f)
+                                for (k in 0 until 6) {
+                                    val a = Math.toRadians((spin + k * 60.0))
+                                    drawLine(Color(0x99081B4D), hub, hub + Offset((kotlin.math.cos(a) * sz.width * 0.23f).toFloat(), (kotlin.math.sin(a) * sz.width * 0.23f).toFloat()), 40f)
+                                }
+                            }
+                            if (i.kind == Kind.TIMER) {
+                                val ts = result?.timers?.get("${i.id}")
+                                val minutes = cab.minutes(i.id)
+                                val units = if (ts == null) 0f else if (ts.out) i.setting.toFloat() else ts.elapsed / (if (minutes) 60f else 1f)
+                                fun p(fx: Float, fy: Float) = Offset(at.x + sz.width * fx, at.y + sz.height * fy)
+                                // the time knob turns to the chosen number
+                                val knob = p(0.683f, 0.422f)
+                                val k = Math.toRadians(i.setting * 4.0)
+                                drawLine(Color.White, knob, knob + Offset((kotlin.math.sin(k) * sz.width * 0.17f).toFloat(), (kotlin.math.cos(k) * sz.width * 0.17f).toFloat()), 26f, StrokeCap.Round)
+                                // the printed hand is covered and a live one sweeps the 60-unit dial
+                                val dial = p(0.36f, 0.626f)
+                                drawLine(Color(0xFFF7F7F7), dial, p(0.286f, 0.592f), 40f, StrokeCap.Round)
+                                val h = Math.toRadians(units / 60.0 * 360.0)
+                                drawLine(Color(0xFFD50000), dial, dial + Offset((kotlin.math.sin(h) * sz.width * 0.18f).toFloat(), (-kotlin.math.cos(h) * sz.width * 0.18f).toFloat()), 22f, StrokeCap.Round)
+                                drawCircle(Color(0xFF222222), 30f, dial)
+                                val running = ts != null && (ts.out || ts.elapsed > 0f)
+                                drawCircle(if (running) Color(0xFFFFEA00) else Color(0xFFB59B00), sz.width * 0.035f, p(0.273f, 0.37f))
+                            }
+                            lastTouch?.let { (tid, spot) ->
+                                if (tid == i.id && press > 0.01f && (i.kind == Kind.BSS || i.kind == Kind.BSTART || i.kind == Kind.BSTOP)) {
+                                    // the pressed button sinks into its box and returns when released
+                                    val rr = sz.width * (if (i.kind == Kind.BSS) 0.045f else 0.075f)
+                                    val ctr = Offset(at.x + sz.width * spot.x, at.y + sz.height * spot.y)
+                                    val img = pictures.getValue(art ?: "bxss")
+                                    drawCircle(Color(0xAA000000), rr * 1.08f, ctr)
+                                    val sc = 1f - 0.16f * press
+                                    drawImage(img, IntOffset(((ctr.x - at.x - rr) / sz.width * img.width).toInt(), ((ctr.y - at.y - rr) / sz.height * img.height).toInt()),
+                                        IntSize((2 * rr / sz.width * img.width).toInt(), (2 * rr / sz.height * img.height).toInt()),
+                                        IntOffset((ctr.x - rr * sc).toInt(), (ctr.y - rr * sc).toInt()), IntSize((2 * rr * sc).toInt(), (2 * rr * sc).toInt()))
+                                }
                             }
                             val shift = motion[i.id] ?: 0f
                             val coil = if (i.kind == Kind.AUX) motion[i.host] ?: 0f else shift
@@ -547,7 +613,7 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                             if (!bench && door >= 0.5f) return@forEach
                             val left = cab.panelOf(i.x + i.w / 2f) * cab.step
                             // on the bench the face is shown above the part; on a door it is mirrored
-                            val fx = if (bench) i.x.toFloat() else left + (1 - (i.x - left - cab.width * 1.19f) / (cab.width * 0.87f)) * cab.width - i.w
+                            val fx = if (bench) i.x.toFloat() else left + (1 - (i.x - left - cab.width * 1.165f) / (cab.width * 0.538f)) * cab.width - i.w
                             val fy = if (bench) i.y - i.h - 15f else i.y.toFloat()
                             val swing = if (bench) 1f else 1 - door * 2
                             val hx = left + cab.width * 1.05f
@@ -643,6 +709,14 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                                 TextButton({ cab = cab.cable(item.id, 1) }) { Text("تکفاز") }
                             }
                             TextButton({ cab = cab.cut(item.id) }) { Text("قطع سیم‌ها") }
+                            if (item.kind == Kind.TIMER) {
+                                fun set(d: Int) { cab = cab.copy(items = cab.items.map { if (it.id == item.id) it.copy(setting = (it.setting + d).coerceIn(1, 60)) else it }) }
+                                TextButton({ set(-10) }) { Text("−10") }
+                                TextButton({ set(-1) }) { Text("−1") }
+                                Text("${item.setting}" + if (cab.minutes(item.id)) " دقیقه" else " ثانیه", Modifier.padding(top = 12.dp))
+                                TextButton({ set(1) }) { Text("+1") }
+                                TextButton({ set(10) }) { Text("+10") }
+                            }
                             if (item.kind == Kind.TERMINAL || item.kind == Kind.LAMP) TextButton({
                                 cab = cab.copy(items = cab.items.map { if (it.id == item.id) it.copy(tint = (it.tint + 1) % (if (it.kind == Kind.LAMP) lampColors.size else terminalColors.size)) else it })
                             }) { Text("رنگ") }
@@ -806,7 +880,7 @@ private fun recolor(c: Color) = ColorFilter.colorMatrix(ColorMatrix(floatArrayOf
 
 private fun thumbnail(k: Kind) = when (k) {
     Kind.RAIL -> "cab_rail"; Kind.DUCT -> "cab_duct"; Kind.MCB1 -> "pic_mcb1"; Kind.MCB3 -> "pic_mcb3"; Kind.RCD -> "cab_rcdon"
-    Kind.MCCB -> "cab_mccbon"; Kind.THERMAL -> "cab_thermal"; Kind.CONTACTOR -> "cab_contactor"; Kind.AUX -> "cab_aux"; Kind.TIMER -> "cab_timer2"; Kind.BLAMP -> "cab_bxlamp"; Kind.BSS -> "cab_bxss"; Kind.BSTART -> "cab_bxstart"; Kind.BSTOP -> "cab_bxstop"
+    Kind.MCCB -> "cab_mccbon"; Kind.THERMAL -> "cab_thermal"; Kind.CONTACTOR -> "cab_contactor"; Kind.AUX -> "cab_aux"; Kind.TIMER -> "cab_timer2"; Kind.MOTOR -> "motor_3ph"; Kind.PROBE -> "cab_tester"; Kind.BLAMP -> "cab_bxlamp"; Kind.BSS -> "cab_bxss"; Kind.BSTART -> "cab_bxstart"; Kind.BSTOP -> "cab_bxstop"
     Kind.START -> "pic_pb_start"; Kind.STOP -> "pic_pb_stop"; Kind.LAMP -> "cab_lampf"; Kind.VOLT -> "cab_voltf"; Kind.TERMINAL -> "cab_term"
     Kind.NBAR -> "cab_nbar"; Kind.EBAR -> "cab_ebar"; Kind.GLAND -> "cab_cable3"
 }

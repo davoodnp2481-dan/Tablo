@@ -8,7 +8,9 @@ import com.industrial.simulator.model.Wire
 /** Builds the circuit that the existing simulation engine solves. Wire ids are "w<index in allWires>". */
 fun Cabinet.toProject(stopped: Set<Int> = emptySet()): Project {
     val comps = LinkedHashMap<String, Component>()
-    fun comp(cid: String, ref: String, type: String) = comps.getOrPut(cid) { Component(cid, ref, type, 0f, 0f) }.id
+    fun comp(cid: String, ref: String, type: String, props: Map<String, String> = emptyMap()) =
+        comps.getOrPut(cid) { Component(cid, ref, type, 0f, 0f, properties = props) }.id
+    fun timer(i: Item) = mapOf("preset" to (i.setting * (if (minutes(i.id)) 60 else 1)).toString())
     fun end(id: Int, n: String): TerminalRef? {
         val i = item(id) ?: return null
         val k = "K$id"
@@ -27,11 +29,12 @@ fun Cabinet.toProject(stopped: Set<Int> = emptySet()): Project {
             }
             // a held STOP button separates terminal 96 from the relay's closed contact
             Kind.THERMAL -> if (n == "96" && id in stopped) TerminalRef(comp("x$id", "X$id", "terminal"), "1") else TerminalRef(comp("$id", "F$id", "thermal_unit"), n)
+            Kind.MOTOR -> TerminalRef(comp("$id", "M$id", "motor3"), n)
             Kind.TIMER -> when (n) {
-                "N" -> TerminalRef(comp("$id", "T$id", "timer_unit"), "A2")
-                "PH" -> TerminalRef(comp("$id", "T$id", "timer_unit"), "A1")
+                "N" -> TerminalRef(comp("$id", "T$id", "timer_unit", timer(i)), "A2")
+                "PH" -> TerminalRef(comp("$id", "T$id", "timer_unit", timer(i)), "A1")
                 "SEL" -> TerminalRef(comp("${id}s", "TS$id", "terminal"), "1")
-                else -> TerminalRef(comp("$id", "T$id", "timer_unit"), n)
+                else -> TerminalRef(comp("$id", "T$id", "timer_unit", timer(i)), n)
             }
             Kind.BLAMP -> TerminalRef(comp("${id}l${n.drop(1)}", "H$id", "coil"), if (n.startsWith("L")) "A1" else "A2")
             Kind.BSTOP, Kind.BSS, Kind.BSTART -> {
@@ -67,3 +70,6 @@ fun Cabinet.toProject(stopped: Set<Int> = emptySet()): Project {
     items.filter { it.kind == Kind.CONTACTOR }.forEach { comp("${it.id}c", "K${it.id}", "coil") }
     return Project(components = comps.values.toList(), wires = wires)
 }
+
+/** SELECT tied to PH switches the timer dial from seconds to minutes. */
+fun Cabinet.minutes(id: Int) = wires.any { it.a == id && it.b == id && setOf(it.at, it.bt) == setOf("SEL", "PH") }
