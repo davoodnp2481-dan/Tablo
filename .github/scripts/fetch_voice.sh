@@ -7,7 +7,9 @@ cd "$W"
 AUTH=()
 [ -n "${GITHUB_TOKEN:-}" ] && AUTH=(-H "Authorization: Bearer $GITHUB_TOKEN")
 api() { curl -fsSL --retry 3 "${AUTH[@]}" "$1"; }
-api https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/latest > release.json
+# the newest numbered release (v1.x.y) that really ships the Android runtime; "latest" can be an unrelated tag
+api "https://api.github.com/repos/k2-fsa/sherpa-onnx/releases?per_page=100" > releases.json
+jq '[.[] | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")) | select(any(.assets[]; .name | test("android\\.tar\\.bz2$")))][0]' releases.json > release.json
 TAG=$(jq -r .tag_name release.json)
 echo "sherpa-onnx $TAG"
 ANDROID_URL=$(jq -r '.assets[] | select(.name | test("android\\.tar\\.bz2$")) | .browser_download_url' release.json | head -1)
