@@ -84,7 +84,7 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
     val teacher = remember { Teacher(context) }
     DisposableEffect(Unit) { onDispose { teacher.shutdown() } }
     fun speak(text: String) {
-        if (!teacher.say(text) && !teacher.available()) Toast.makeText(context, "صدای فارسی روی این گوشی نصب نیست؛ در تنظیمات «تبدیل متن به گفتار» فارسی را نصب کنید", Toast.LENGTH_LONG).show()
+        if (!teacher.say(text) && teacher.failed) Toast.makeText(context, "صدای درونی بارگذاری نشد: ${teacher.error}", Toast.LENGTH_LONG).show()
     }
     var coachText by remember { mutableStateOf("") }
     var spokenFaults by remember { mutableStateOf(emptySet<String>()) }

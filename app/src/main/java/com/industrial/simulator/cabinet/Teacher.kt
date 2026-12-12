@@ -1,6 +1,7 @@
 package com.industrial.simulator.cabinet
 
 import android.content.Context
+import android.util.Log
 import android.speech.tts.TextToSpeech
 import java.util.Locale
 
@@ -43,23 +44,39 @@ class SystemVoice(context: Context) : VoiceEngine, TextToSpeech.OnInitListener {
  */
 class Teacher(private val context: Context) {
     @Volatile private var own: VoiceEngine? = null
+    @Volatile var loading = true
+        private set
+    @Volatile var error = ""
+        private set
+    @Volatile private var pending: String? = null
     private val system by lazy { SystemVoice(context) }
 
     init {
+        // the model takes a few seconds to load, so it starts at once on its own thread
         Thread {
-            own = runCatching {
-                Class.forName("com.industrial.simulator.cabinet.SherpaVoice").getConstructor(Context::class.java)
+            try {
+                own = Class.forName("com.industrial.simulator.cabinet.SherpaVoice").getConstructor(Context::class.java)
                     .newInstance(context.applicationContext) as VoiceEngine
-            }.getOrNull()
+            } catch (t: Throwable) {
+                val cause = t.cause ?: t
+                error = "${cause.javaClass.simpleName}: ${cause.message}".take(200)
+                Log.e("Teacher", "bundled voice failed", t)
+            }
+            loading = false
+            pending?.let { pending = null; own?.say(it) }
         }.start()
     }
 
+    val failed get() = !loading && own == null
     val bundled get() = own != null
-    fun available() = own != null || system.persian
+    fun available() = own != null || loading || system.persian
 
     fun say(text: String): Boolean {
         val clean = text.replace(Regex("[^\\p{L}\\p{N}\\s.،؟!?؛:\\-]"), " ").replace(":", "،")
-        return own?.say(clean) ?: system.say(clean)
+        own?.let { return it.say(clean) }
+        // still loading: keep the latest sentence and say it as soon as the voice is ready
+        if (loading) { pending = clean; return true }
+        return system.say(clean)
     }
 
     fun shutdown() { own?.shutdown(); if (own == null) system.shutdown() }
