@@ -86,6 +86,16 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
     fun speak(text: String) {
         if (!teacher.say(text)) Toast.makeText(context, "صدای فارسی روی این گوشی نصب نیست؛ در تنظیمات «تبدیل متن به گفتار» فارسی را نصب کنید", Toast.LENGTH_LONG).show()
     }
+    var coachText by remember { mutableStateOf("") }
+    var spokenFaults by remember { mutableStateOf(emptySet<String>()) }
+    var prevOn by remember { mutableStateOf(emptySet<String>()) }
+    var started by remember { mutableStateOf(false) }
+    fun coach(vararg variants: String) { val t = variants.random(); coachText = t; teacher.say(t) }
+    fun coachWire(a: Int, b: Int) {
+        val x = cab.item(a)?.kind?.title ?: return
+        val y = cab.item(b)?.kind?.title ?: return
+        coach("سیم بین $x و $y وصل شد.", "یه اتصال تازه: $x به $y. بعدش حتماً آزمایشش کن.")
+    }
     var cat by remember { mutableStateOf(0) }
     var spin by remember { mutableStateOf(0f) }
     var lastTouch by remember { mutableStateOf<Pair<Int, Offset>?>(null) }
@@ -116,7 +126,9 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
         result = null
         var burnt = emptySet<String>()
         while (live) {
-            val r = SimulationEngine.step(cab.toProject(stopped), pressed, latched, emptyMap(), burnt, result, 0.1f)
+            var r = SimulationEngine.step(cab.toProject(stopped), pressed, latched, emptyMap(), burnt, result, 0.1f)
+            val wrong = cab.reversed(r)
+            if (wrong.isNotEmpty()) r = SimulationEngine.step(cab.toProject(stopped, wrong), pressed, latched, emptyMap(), burnt, result, 0.1f)
             latched = r.latched
             burnt = r.burnt
             result = r
@@ -217,7 +229,7 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                 IconButton({ buzz(); live = true; sel = null; picked = null; wireFrom = null }) { Icon(Icons.Filled.PlayArrow, "شروع", tint = if (live) Color(0xFFB9F6CA) else Color.White) }
                 IconButton({ buzz(); live = false; latched = emptySet() }) { Icon(Icons.Filled.Stop, "توقف", tint = if (live) Color.White else Color(0xFFFF8A80)) }
                 IconButton({ buzz(); latched = emptySet(); if (live) result = null }) { Icon(Icons.Filled.Refresh, "ریست", tint = Color.White) }
-                IconButton({ buzz(); tester = !tester; probeAt = if (tester) toMm(Offset(view.width / 2f, view.height / 2f)) else null; if (tester) live = true }) { Icon(Icons.Filled.FlashOn, "فازمتر", tint = if (tester) Color(0xFFFFEB3B) else Color.White) }
+                IconButton({ buzz(); tester = !tester; probeAt = if (tester) toMm(Offset(view.width / 2f, view.height / 2f)) - Offset(31f, 49f) else null; if (tester) live = true }) { Icon(Icons.Filled.FlashOn, "فازمتر", tint = if (tester) Color(0xFFFFEB3B) else Color.White) }
                 Text(if (live) "● شبیه‌سازی روشن" else "■ حالت طراحی و سیم‌کشی", color = Color.White, fontWeight = FontWeight.Bold)
             }
         }
@@ -239,7 +251,7 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                     groups[cat.coerceIn(0, groups.size - 1)].second.forEach { k ->
                         Column(Modifier.width(84.dp).clickable {
                             if (k == Kind.PROBE) {
-                                tester = true; live = true; sel = null; library = false; probeAt = toMm(Offset(view.width / 2f, view.height / 2f))
+                                tester = true; live = true; sel = null; library = false; probeAt = toMm(Offset(view.width / 2f, view.height / 2f)) - Offset(31f, 49f)
                                 Toast.makeText(context, "سر فازمتر را روی ترمینال برق‌دار بگذارید (لمس ترمینال)", Toast.LENGTH_LONG).show()
                                 return@clickable
                             }
@@ -258,6 +270,12 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                         }
                     }
                 }
+            }
+        }
+        if (coachText.isNotEmpty()) Surface(color = Color(0xFFFFF8E1), modifier = Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("🎓 استاد: $coachText", Modifier.weight(1f).padding(8.dp), fontSize = 13.sp)
+                TextButton({ coachText = "" }) { Text("✕") }
             }
         }
         val wire = picked
@@ -284,13 +302,13 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                 Canvas(Modifier.fillMaxSize().pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
-                        if (live && tester) {
-                            // the phase tester follows the finger anywhere on the screen
-                            probeAt = toMm(down.position)
+                        val grip = probeAt?.let { it + Offset(62.7f, 97.8f) }
+                        if (live && tester && grip != null && toMm(down.position).let { kotlin.math.hypot(it.x - grip.x, it.y - grip.y) } < 24f) {
+                            // the phase tester moves only while its red end is held
                             while (true) {
                                 val e = awaitPointerEvent()
                                 if (e.changes.none { it.pressed }) break
-                                probeAt = toMm(e.changes.first().position)
+                                probeAt = toMm(e.changes.first().position) - Offset(62.7f, 97.8f)
                                 e.changes.forEach { it.consume() }
                             }
                             return@awaitEachGesture
@@ -384,7 +402,7 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                             val to = pin(down.position)
                             if (to != null) {
                                 if (from == null) wireFrom = to
-                                else { cab = cab.connect(from.first, from.second, to.first, to.second); wireFrom = null }
+                                else { cab = cab.connect(from.first, from.second, to.first, to.second); coachWire(from.first, to.first); wireFrom = null }
                                 sel = null
                                 picked = null
                             } else {
@@ -588,8 +606,10 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                                 val h = Math.toRadians(units / 60.0 * 360.0)
                                 drawLine(Color(0xFFD50000), dial, dial + Offset((kotlin.math.sin(h) * sz.width * 0.12f).toFloat(), (-kotlin.math.cos(h) * sz.width * 0.12f).toFloat()), 10f, StrokeCap.Round)
                                 drawCircle(Color(0xFF222222), 14f, dial)
-                                val running = ts != null && (ts.out || ts.elapsed > 0f)
-                                drawCircle(if (running) Color(0xFFFFEA00) else Color(0xFFB59B00), sz.width * 0.02f, p(0.273f, 0.37f))
+                                val powered = ts != null && (ts.prevIn || ts.out)
+                                drawCircle(Color(0xFF263238), sz.width * 0.05f, p(0.273f, 0.37f))
+                                if (powered) drawCircle(Color(0x6600E676), sz.width * 0.09f, p(0.273f, 0.37f))
+                                drawCircle(if (powered) Color(0xFF00E676) else Color(0xFF1B5E20), sz.width * 0.04f, p(0.273f, 0.37f))
                             }
                             lastTouch?.let { (tid, spot) ->
                                 if (tid == i.id && press > 0.01f && (i.kind == Kind.BSS || i.kind == Kind.BSTART || i.kind == Kind.BSTOP)) {
@@ -693,9 +713,12 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                             }
                             withTransform({ translate(tip.x * u, tip.y * u) }) {
                                 val k = 110f * u / 1050f
-                                drawImage(pictures.getValue("tester"), dstOffset = IntOffset((-31 * k).toInt(), (-60 * k).toInt()), dstSize = IntSize((700 * k).toInt(), (1050 * k).toInt()))
-                                if (!hot) drawRoundRect(Color(0xCC7A5A3A), Offset(342 * k, 534 * k), Size(48 * k, 61 * k), CornerRadius(20f))
-                                else drawCircle(Color(0x66FF6D00), 160f, Offset(362 * k, 556 * k))
+                                drawImage(pictures.getValue("tester"), dstOffset = IntOffset((-17 * k).toInt(), (-17 * k).toInt()), dstSize = IntSize((700 * k).toInt(), (1050 * k).toInt()))
+                                // the neon glows only while the tip touches a live screw
+                                if (hot) {
+                                    drawCircle(Color(0x66FF6D00), 150f, Offset(380 * k, 564 * k))
+                                    drawRoundRect(Color(0xFFFF9100), Offset(361 * k, 535 * k), Size(38 * k, 58 * k), CornerRadius(30f))
+                                }
                             }
                         }
                         touch?.let { (id, spot) ->
@@ -739,6 +762,24 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                 }
             }
         }
+    }
+    LaunchedEffect(live) {
+        if (!started) { started = true; return@LaunchedEffect }
+        if (live) coach("شبیه‌سازی روشنه. شستی‌ها رو نگه دار و ببین چی می‌شه.", "خب، بریم مدار رو تست کنیم. اول استارت رو امتحان کن.")
+        else { prevOn = emptySet(); coach("شبیه‌سازی رو متوقف کردی؛ برق همه‌جا قطع شد.", "باشه، برق رو قطع کردم. می‌تونی سیم‌ها رو اصلاح کنی.") }
+    }
+    LaunchedEffect(result) {
+        val r = result ?: return@LaunchedEffect
+        val on = r.coilsOn
+        val pulled = (on - prevOn).filter { it.endsWith("c") }
+        val dropped = (prevOn - on).filter { it.endsWith("c") }
+        if (pulled.isNotEmpty()) coach("آفرین، بوبین برق گرفت و کنتاکتور وصل شد.", "کنتاکتور وصل شد؛ یعنی مسیر فرمان درست بسته شده.")
+        else if (dropped.isNotEmpty()) coach("کنتاکتور رها شد؛ برق بوبین قطع شده.", "بوبین بی‌برق شد و کنتاکتور افتاد. ببین چی باعثش شد.")
+        r.faults.map { it.message }.firstOrNull { it !in spokenFaults }?.let {
+            spokenFaults = spokenFaults + it
+            coach("یه مورد دیدم: $it. حواست بهش باشه.", "موتور شبیه‌سازی یه خطا گزارش می‌کنه: $it.")
+        }
+        prevOn = on
     }
     LaunchedEffect(level) { if (level > 0 && lesson != null) speak(cab.hint(lesson, level)) }
     LaunchedEffect(guide) { if (guide && lesson != null) speak("سلام، به این پروژه خوش اومدی. ${lesson.problem} هدفمون اینه که ${lesson.goal} رو یاد بگیریم. وقتی آماده شدی، سیم‌کشی رو شروع کن و آخرش ارزیابی رو بزن.") }

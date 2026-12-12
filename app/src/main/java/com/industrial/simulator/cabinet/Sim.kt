@@ -6,7 +6,7 @@ import com.industrial.simulator.model.TerminalRef
 import com.industrial.simulator.model.Wire
 
 /** Builds the circuit that the existing simulation engine solves. Wire ids are "w<index in allWires>". */
-fun Cabinet.toProject(stopped: Set<Int> = emptySet()): Project {
+fun Cabinet.toProject(stopped: Set<Int> = emptySet(), ignore: Set<Int> = emptySet()): Project {
     val comps = LinkedHashMap<String, Component>()
     fun comp(cid: String, ref: String, type: String, props: Map<String, String> = emptyMap()) =
         comps.getOrPut(cid) { Component(cid, ref, type, 0f, 0f, properties = props) }.id
@@ -60,7 +60,7 @@ fun Cabinet.toProject(stopped: Set<Int> = emptySet()): Project {
         }
     }
     val wires = allWires().mapIndexedNotNull { n, l ->
-        if (l.broken || item(l.a)?.dead == true || item(l.b)?.dead == true) return@mapIndexedNotNull null
+        if (l.broken || item(l.a)?.dead == true || item(l.b)?.dead == true || l.a in ignore || l.b in ignore) return@mapIndexedNotNull null
         Wire("w$n", end(l.a, l.at) ?: return@mapIndexedNotNull null, end(l.b, l.bt) ?: return@mapIndexedNotNull null)
     }.toMutableList()
     // the thermal relay's blades sit inside contactor terminals 2, 4, 6
@@ -73,3 +73,16 @@ fun Cabinet.toProject(stopped: Set<Int> = emptySet()): Project {
 
 /** SELECT tied to PH switches the timer dial from seconds to minutes. */
 fun Cabinet.minutes(id: Int) = wires.any { it.a == id && it.b == id && setOf(it.at, it.bt) == setOf("SEL", "PH") }
+
+/** Parts with marked phase and neutral pins only work when the right voltage reaches the right pin. */
+fun Cabinet.reversed(r: com.industrial.simulator.simulation.SimResult): Set<Int> {
+    val links = allWires()
+    fun labels(id: Int, pin: String) = links.indices.filter { n ->
+        (links[n].a == id && links[n].at == pin) || (links[n].b == id && links[n].bt == pin)
+    }.flatMap { r.wireLabels["w$it"].orEmpty() }
+    return items.filter { it.kind == Kind.TIMER || it.kind == Kind.VOLT }.filter { i ->
+        val phase = labels(i.id, if (i.kind == Kind.TIMER) "PH" else "L")
+        val neutral = labels(i.id, "N")
+        (phase.isNotEmpty() || neutral.isNotEmpty()) && !(phase.any { it.startsWith("L") } && neutral.any { it == "N" })
+    }.map { it.id }.toSet()
+}
