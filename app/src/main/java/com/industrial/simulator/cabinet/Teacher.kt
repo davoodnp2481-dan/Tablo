@@ -8,6 +8,7 @@ import java.util.Locale
 interface VoiceEngine {
     fun say(text: String): Boolean
     fun shutdown()
+    fun info(): String = ""
 }
 
 /** Fallback: the phone's own Persian voice, when installed. */
@@ -78,6 +79,8 @@ class Teacher(private val context: Context) {
         if (loading) { pending = clean; return true }
         return system.say(clean)
     }
+
+    fun info() = own?.info() ?: if (loading) "صدا در حال بارگذاری است" else "بارگذاری نشد: $error"
 
     fun shutdown() { own?.shutdown(); if (own == null) system.shutdown() }
 }

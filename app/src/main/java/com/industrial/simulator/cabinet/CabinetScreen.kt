@@ -897,6 +897,8 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                 Stepper("ارتفاع", cab.height, 50, 200..2000) { cab = cab.copy(height = it) }
                 Stepper("فاصلهٔ قطعات", cab.deviceGap, 1, 0..50) { cab = cab.copy(deviceGap = it) }
                 TextButton({ cab = cab.copy(wires = emptyList()) }) { Text("حذف همهٔ سیم‌ها") }
+                TextButton({ speak("سلام. من استاد تو هستم. بیا مدار رو با هم بسازیم.") }) { Text("تست صدای استاد") }
+                TextButton({ Toast.makeText(context, teacher.info(), Toast.LENGTH_LONG).show() }) { Text("وضعیت صدا") }
                 Text("ابعاد قطعات تقریبی و آموزشی است.", fontSize = 12.sp)
             }
         },

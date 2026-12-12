@@ -41,6 +41,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.util.Log
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
@@ -51,6 +52,7 @@ import java.io.File
 class SherpaVoice(private val context: Context) : VoiceEngine {
     private val tts: OfflineTts
     @Volatile private var job = 0
+    @Volatile private var last = "هنوز چیزی گفته نشده"
 
     init {
         val dir = File(context.filesDir, "tts/espeak-ng-data")
@@ -62,6 +64,8 @@ class SherpaVoice(private val context: Context) : VoiceEngine {
         val config = OfflineTtsConfig(model = OfflineTtsModelConfig(vits = vits, numThreads = 2, debug = false, provider = "cpu"))
         tts = OfflineTts(assetManager = context.assets, config = config)
     }
+
+    override fun info() = last
 
     private fun copyAssets(path: String, to: File) {
         val list = context.assets.list(path) ?: emptyArray()
@@ -77,29 +81,39 @@ class SherpaVoice(private val context: Context) : VoiceEngine {
     override fun say(text: String): Boolean {
         val id = ++job
         Thread {
-            val parts = text.split(Regex("(?<=[.!؟?\n])")).map { it.trim() }.filter { it.isNotEmpty() }
-            for (p in parts) {
-                if (id != job) return@Thread
-                val audio = synchronized(tts) { tts.generate(text = p, sid = 0, speed = 0.95f) }
-                if (id != job) return@Thread
-                play(audio.samples, audio.sampleRate, id)
-                // a short breath between sentences
-                var wait = 0
-                while (wait < 300 && id == job) { Thread.sleep(30); wait += 30 }
+            try {
+                val parts = text.split(Regex("(?<=[.!؟?\n])")).map { it.trim() }.filter { it.isNotEmpty() }
+                for (p in parts) {
+                    if (id != job) return@Thread
+                    val audio = synchronized(tts) { tts.generate(text = p, sid = 0, speed = 0.95f) }
+                    last = "samples=${audio.samples.size} rate=${audio.sampleRate} text=${p.take(20)}"
+                    if (id != job) return@Thread
+                    play(audio.samples, audio.sampleRate, id)
+                    var wait = 0
+                    while (wait < 300 && id == job) { Thread.sleep(30); wait += 30 }
+                }
+            } catch (t: Throwable) {
+                last = "error: ${t.javaClass.simpleName}: ${t.message}".take(160)
+                Log.e("SherpaVoice", "speech failed", t)
             }
         }.start()
         return true
     }
 
     private fun play(samples: FloatArray, rate: Int, id: Int) {
-        if (samples.isEmpty()) return
+        if (samples.isEmpty()) { last += " (empty audio)"; return }
+        // 16-bit PCM at a sensible level plays on every phone
+        val peak = samples.maxOf { kotlin.math.abs(it) }
+        val gain = if (peak > 0f) minOf(0.9f / peak, 8f) else 1f
+        val pcm = ShortArray(samples.size) { (samples[it] * gain * 32767f).toInt().coerceIn(-32768, 32767).toShort() }
         val track = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-            .setBufferSizeInBytes(samples.size * 4).setTransferMode(AudioTrack.MODE_STATIC).build()
-        track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
+            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+            .setBufferSizeInBytes(pcm.size * 2).setTransferMode(AudioTrack.MODE_STATIC).build()
+        if (track.state != AudioTrack.STATE_INITIALIZED) { last += " (AudioTrack not initialised)"; track.release(); return }
+        track.write(pcm, 0, pcm.size)
         track.play()
-        val total = samples.size * 1000L / rate
+        val total = pcm.size * 1000L / rate
         var t = 0L
         while (t < total + 80 && id == job) { Thread.sleep(40); t += 40 }
         track.stop()
