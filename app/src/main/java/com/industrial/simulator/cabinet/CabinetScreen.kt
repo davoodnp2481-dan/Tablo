@@ -84,13 +84,13 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
     val teacher = remember { Teacher(context) }
     DisposableEffect(Unit) { onDispose { teacher.shutdown() } }
     fun speak(text: String) {
-        if (!teacher.say(text)) Toast.makeText(context, "صدای فارسی روی این گوشی نصب نیست؛ در تنظیمات «تبدیل متن به گفتار» فارسی را نصب کنید", Toast.LENGTH_LONG).show()
+        if (!teacher.say(text) && !teacher.available()) Toast.makeText(context, "صدای فارسی روی این گوشی نصب نیست؛ در تنظیمات «تبدیل متن به گفتار» فارسی را نصب کنید", Toast.LENGTH_LONG).show()
     }
     var coachText by remember { mutableStateOf("") }
     var spokenFaults by remember { mutableStateOf(emptySet<String>()) }
     var prevOn by remember { mutableStateOf(emptySet<String>()) }
     var started by remember { mutableStateOf(false) }
-    fun coach(vararg variants: String) { val t = variants.random(); coachText = t; teacher.say(t) }
+    fun coach(vararg variants: String) { val t = Persona.pick(*variants); coachText = t; teacher.say(t) }
     var cat by remember { mutableStateOf(0) }
     var spin by remember { mutableStateOf(0f) }
     var lastTouch by remember { mutableStateOf<Pair<Int, Offset>?>(null) }

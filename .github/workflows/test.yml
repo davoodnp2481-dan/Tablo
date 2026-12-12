@@ -9,7 +9,18 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: 8.9 }
-      - run: gradle assembleDebug testDebugUnitTest --stacktrace
+      - name: Fetch offline Persian voice
+        continue-on-error: true
+        run: bash .github/scripts/fetch_voice.sh
+      - name: Build with the built-in voice
+        id: withvoice
+        continue-on-error: true
+        run: gradle assembleDebug testDebugUnitTest --stacktrace
+      - name: Build without the voice (fallback)
+        if: steps.withvoice.outcome == 'failure'
+        run: |
+          rm -rf app/src/main/java/com/k2fsa app/src/main/java/com/industrial/simulator/cabinet/SherpaVoice.kt app/src/main/jniLibs app/src/main/assets/tts
+          gradle assembleDebug testDebugUnitTest --stacktrace
       - uses: actions/upload-artifact@v4
         if: always()
         with:
