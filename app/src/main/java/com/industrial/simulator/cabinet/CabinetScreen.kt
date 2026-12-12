@@ -75,6 +75,7 @@ import com.industrial.simulator.simulation.SimulationEngine
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
 fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> Unit) {
+    val context = LocalContext.current
     var closedDoors by remember { mutableStateOf(emptySet<Int>()) }
     var tester by remember { mutableStateOf(false) }
     var probe by remember { mutableStateOf<Pair<Int, String>?>(null) }
@@ -95,7 +96,6 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
     val key = if (bench) "bench" else if (lesson == null) "c3" else "lesson_${lesson.name}"
     var guide by remember { mutableStateOf(lesson != null) }
     var report by remember { mutableStateOf<List<Check>?>(null) }
-    val context = LocalContext.current
     val prefs = context.getSharedPreferences("cabinet", Context.MODE_PRIVATE)
     var cab by remember {
         mutableStateOf(runCatching { Json.decodeFromString<Cabinet>(prefs.getString(key, "")!!) }.getOrElse { lesson?.start() ?: if (bench) Cabinet(width = 1000, height = 480, bench = true) else Cabinet() })
@@ -182,7 +182,7 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                 TextButton({
                     live = false
                     val checks = cab.assess(lesson)
-                    prefs.edit().putString("report_${lesson.name}", report(lesson, checks,
+                    prefs.edit().putString("report_${lesson.name}", competencyReport(lesson, checks,
                         prefs.getInt("hint_${lesson.name}", 0), prefs.getInt("wrong_${lesson.name}", 0))).apply()
                     report = checks
                     speak(if (checks.all { it.passed }) "آفرین، مدارت کاملاً درست کار می‌کنه. می‌تونی بری سراغ حالت عیب‌یابی." else "هنوز یه مورد برقرار نیست: ${checks.first { !it.passed }.title}. یه بار دیگه مدار رو بررسی کن.")
