@@ -4,15 +4,22 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 W="$(mktemp -d)"
 cd "$W"
-TAG=$(curl -fsSL https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/latest | jq -r .tag_name)
+AUTH=()
+[ -n "${GITHUB_TOKEN:-}" ] && AUTH=(-H "Authorization: Bearer $GITHUB_TOKEN")
+api() { curl -fsSL --retry 3 "${AUTH[@]}" "$1"; }
+api https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/latest > release.json
+TAG=$(jq -r .tag_name release.json)
 echo "sherpa-onnx $TAG"
-curl -fsSL -o android.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/$TAG/sherpa-onnx-$TAG-android.tar.bz2"
+ANDROID_URL=$(jq -r '.assets[] | select(.name | test("android\\.tar\\.bz2$")) | .browser_download_url' release.json | head -1)
+echo "runtime: $ANDROID_URL"
+[ -n "$ANDROID_URL" ] || { echo "no android runtime asset in release $TAG"; exit 1; }
+curl -fsSL --retry 3 -o android.tar.bz2 "$ANDROID_URL"
 mkdir android && tar xjf android.tar.bz2 -C android
 JNI=$(find android -type d -name jniLibs | head -1)
-curl -fsSL -o Tts.kt "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/$TAG/sherpa-onnx/kotlin-api/Tts.kt"
+curl -fsSL --retry 3 -o Tts.kt "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/$TAG/sherpa-onnx/kotlin-api/Tts.kt"
 VOICE=""
 for V in vits-piper-fa_IR-gyro-medium vits-piper-fa_IR-amir-medium; do
-  if curl -fsSL -o voice.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$V.tar.bz2"; then VOICE=$V; break; fi
+  if curl -fsSL --retry 3 -o voice.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$V.tar.bz2"; then VOICE=$V; break; fi
 done
 [ -n "$VOICE" ] || { echo "no Persian voice found"; exit 1; }
 tar xjf voice.tar.bz2

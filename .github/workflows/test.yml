@@ -10,7 +10,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: 8.9 }
       - name: Fetch offline Persian voice
+        id: voice
         continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: bash .github/scripts/fetch_voice.sh
       - name: Build with the built-in voice
         id: withvoice
@@ -26,3 +29,8 @@ jobs:
         with:
           name: debug-apk
           path: app/build/outputs/apk/debug/*.apk
+      - name: Report missing voice
+        if: steps.voice.outcome == 'failure'
+        run: |
+          echo "::error::The offline Persian voice could not be added to the APK; see the Fetch step log."
+          exit 1
