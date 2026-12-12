@@ -21,7 +21,7 @@ class CabinetTest {
         val c = Cabinet(items = listOf(Item(1, Kind.CONTACTOR, 360, 0)))
         assertEquals(setOf(1), c.outside())
         assertEquals(80, c.items[0].copy(vertical = true).w)
-        assertEquals(1, c.occupancy())
+        assertEquals(2, c.occupancy())
     }
 
     @Test fun saveAndLoad() {

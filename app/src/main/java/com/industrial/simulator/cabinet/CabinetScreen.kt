@@ -49,6 +49,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
@@ -77,6 +78,13 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
     var closedDoors by remember { mutableStateOf(emptySet<Int>()) }
     var tester by remember { mutableStateOf(false) }
     var probe by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    var probeAt by remember { mutableStateOf<Offset?>(null) }
+    var editing by remember { mutableStateOf(false) }
+    val teacher = remember { Teacher(context) }
+    DisposableEffect(Unit) { onDispose { teacher.shutdown() } }
+    fun speak(text: String) {
+        if (!teacher.say(text)) Toast.makeText(context, "صدای فارسی روی این گوشی نصب نیست؛ در تنظیمات «تبدیل متن به گفتار» فارسی را نصب کنید", Toast.LENGTH_LONG).show()
+    }
     var cat by remember { mutableStateOf(0) }
     var spin by remember { mutableStateOf(0f) }
     var lastTouch by remember { mutableStateOf<Pair<Int, Offset>?>(null) }
@@ -142,7 +150,7 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
     fun picH() = cab.height / plate[3]
     // room left of the enclosure for the motor, and the floor below it
     fun leftPad() = if (bench) 0f else 280f
-    fun extraH() = if (bench) 0f else cab.height * 0.45f
+    fun extraH() = 0f
     fun pxPerMm() = minOf(view.width / (picW() + (cab.panels - 1) * cab.step + leftPad()), view.height / (picH() + extraH())) * zoom
     fun origin(): Offset {
         val s = pxPerMm()
@@ -162,7 +170,7 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
         val m = toMm(p)
         return cab.items.flatMap { i -> cab.names(i).map { i.id to it } }
             .mapNotNull { k -> cab.point(k.first, k.second)?.let { k to kotlin.math.hypot(it.x - m.x, it.y - m.y) } }
-            .filter { it.second < maxOf(5f, 20f / pxPerMm()) }.minByOrNull { it.second }?.first
+            .filter { it.second < maxOf(if (cab.item(it.first.first)?.kind == Kind.MOTOR) 16f else 5f, 20f / pxPerMm()) }.minByOrNull { it.second }?.first
     }
 
     Column(Modifier.fillMaxSize().background(Color(0xFFF2F5F8))) {
@@ -177,9 +185,10 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                     prefs.edit().putString("report_${lesson.name}", report(lesson, checks,
                         prefs.getInt("hint_${lesson.name}", 0), prefs.getInt("wrong_${lesson.name}", 0))).apply()
                     report = checks
+                    speak(if (checks.all { it.passed }) "آفرین، مدارت کاملاً درست کار می‌کنه. می‌تونی بری سراغ حالت عیب‌یابی." else "هنوز یه مورد برقرار نیست: ${checks.first { !it.passed }.title}. یه بار دیگه مدار رو بررسی کن.")
                 }) { Text("ارزیابی") }
                 TextButton({
-                    val next = if (cab.wires.any { it.broken }) cab else cab.injectFault(lesson)
+                    val next = if (cab.wires.any { it.broken } || cab.items.any { it.dead }) cab else cab.injectFault(lesson)
                     if (next == null) Toast.makeText(context, "ابتدا مدار را کامل و بدون خطا ببندید", Toast.LENGTH_LONG).show()
                     else {
                         cab = next; level = 1
@@ -208,7 +217,7 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                 IconButton({ buzz(); live = true; sel = null; picked = null; wireFrom = null }) { Icon(Icons.Filled.PlayArrow, "شروع", tint = if (live) Color(0xFFB9F6CA) else Color.White) }
                 IconButton({ buzz(); live = false; latched = emptySet() }) { Icon(Icons.Filled.Stop, "توقف", tint = if (live) Color.White else Color(0xFFFF8A80)) }
                 IconButton({ buzz(); latched = emptySet(); if (live) result = null }) { Icon(Icons.Filled.Refresh, "ریست", tint = Color.White) }
-                IconButton({ buzz(); tester = !tester; probe = null }) { Icon(Icons.Filled.FlashOn, "فازمتر", tint = if (tester) Color(0xFFFFEB3B) else Color.White) }
+                IconButton({ buzz(); tester = !tester; probeAt = if (tester) toMm(Offset(view.width / 2f, view.height / 2f)) else null; if (tester) live = true }) { Icon(Icons.Filled.FlashOn, "فازمتر", tint = if (tester) Color(0xFFFFEB3B) else Color.White) }
                 Text(if (live) "● شبیه‌سازی روشن" else "■ حالت طراحی و سیم‌کشی", color = Color.White, fontWeight = FontWeight.Bold)
             }
         }
@@ -230,7 +239,7 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                     groups[cat.coerceIn(0, groups.size - 1)].second.forEach { k ->
                         Column(Modifier.width(84.dp).clickable {
                             if (k == Kind.PROBE) {
-                                tester = true; live = true; sel = null; library = false
+                                tester = true; live = true; sel = null; library = false; probeAt = toMm(Offset(view.width / 2f, view.height / 2f))
                                 Toast.makeText(context, "سر فازمتر را روی ترمینال برق‌دار بگذارید (لمس ترمینال)", Toast.LENGTH_LONG).show()
                                 return@clickable
                             }
@@ -275,6 +284,17 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                 Canvas(Modifier.fillMaxSize().pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
+                        if (live && tester) {
+                            // the phase tester follows the finger anywhere on the screen
+                            probeAt = toMm(down.position)
+                            while (true) {
+                                val e = awaitPointerEvent()
+                                if (e.changes.none { it.pressed }) break
+                                probeAt = toMm(e.changes.first().position)
+                                e.changes.forEach { it.consume() }
+                            }
+                            return@awaitEachGesture
+                        }
                         val target = hit(down.position)
                         var travel = Offset.Zero
                         var multi = false
@@ -402,17 +422,11 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                             }
                         }
                         val hingeAt = 878f / 1536
-                        if (!bench) {
-                            // concrete floor under the enclosure and the motor
-                            val top = cab.height * 1.1f * u
-                            drawRect(Color(0xFFCDD1D4), Offset(-leftPad() * u, top), Size((picW() + (cab.panels - 1) * cab.step + leftPad()) * u, extraH() * u))
-                            drawRect(Color(0xFF9AA1A7), Offset(-leftPad() * u, top), Size((picW() + (cab.panels - 1) * cab.step + leftPad()) * u, 60f))
-                        }
                         repeat(cab.panels) { n ->
                             if (bench) back(art, n, 0f, 1f, 1f, 0f)
                             else {
                                 back(art, n, 0f, hingeAt, 1f, 0f)
-                                if (dr(n) > 0.5f) back(art, n, hingeAt, 1f, (dr(n) * 2 - 1) * 0.62f, hingeAt)
+                                if (dr(n) > 0.5f) back(art, n, hingeAt, 1f, (dr(n) * 2 - 1), hingeAt)
                             }
                         }
                         val bad = cab.conflicts() + cab.outside()
@@ -468,6 +482,15 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                             val cx = i.x + i.w / 2f
                             val cy = i.y + i.h / 2f
                             val door = dr(cab.panelOf(cx))
+                            val onDoor = (i.kind == Kind.DUCT || i.kind == Kind.RAIL) && cab.onDoor(cx)
+                            if (onDoor && door <= 0.5f) return@forEach
+                            drawContext.canvas.save()
+                            if (onDoor) {
+                                val hinge = (cab.panelOf(cx) * cab.step + cab.width * 1.129f) * u
+                                drawContext.canvas.translate(hinge, 0f)
+                                drawContext.canvas.scale(door * 2 - 1, 1f)
+                                drawContext.canvas.translate(-hinge, 0f)
+                            }
                             val angle = (if (i.vertical) 90f else 0f) + (if (i.flipped) 180f else 0f)
                             val art = when (i.kind) {
                                 Kind.CONTACTOR -> "contactor"
@@ -508,7 +531,7 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                                     if (i.vertical) { translate(at.x + sz.width, at.y); rotate(90f, Offset.Zero) } else translate(at.x, at.y)
                                 }) {
                                     val len = i.length * u
-                                    val th = i.kind.h * u
+                                    val th = (if (i.vertical) i.w else i.h) * u
                                     if (i.kind == Kind.RAIL) strip(railImg, len, th, 190, 190, 186) else strip(ductImg, len, th, 100, 300, 78)
                                 }
                                 i.kind == Kind.GLAND -> {
@@ -535,7 +558,7 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                                         dstOffset = IntOffset(at.x.toInt(), at.y.toInt()), dstSize = IntSize(sz.width.toInt(), sz.height.toInt()),
                                         colorFilter = if (lastTouch?.first == i.id && press > 0.3f) ColorFilter.tint(Color(0x55000000), BlendMode.Darken) else null)
                                 }
-                                art != null -> picture(art, cx, cy, i.kind.w * 1f, i.kind.h * 1f, angle)
+                                art != null -> picture(art, cx, cy, i.kind.w * i.f, i.kind.h * i.f, angle)
                                 else -> withTransform({
                                     translate(cx * u, cy * u)
                                     rotate(angle, Offset.Zero)
@@ -558,15 +581,15 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                                 // the time knob turns to the chosen number
                                 val knob = p(0.683f, 0.422f)
                                 val k = Math.toRadians(i.setting * 4.0)
-                                drawLine(Color.White, knob, knob + Offset((kotlin.math.sin(k) * sz.width * 0.17f).toFloat(), (kotlin.math.cos(k) * sz.width * 0.17f).toFloat()), 26f, StrokeCap.Round)
+                                drawLine(Color.White, knob, knob + Offset((kotlin.math.sin(k) * sz.width * 0.09f).toFloat(), (kotlin.math.cos(k) * sz.width * 0.09f).toFloat()), 12f, StrokeCap.Round)
                                 // the printed hand is covered and a live one sweeps the 60-unit dial
                                 val dial = p(0.36f, 0.626f)
-                                drawLine(Color(0xFFF7F7F7), dial, p(0.286f, 0.592f), 40f, StrokeCap.Round)
+                                drawLine(Color(0xFFF7F7F7), dial, p(0.286f, 0.592f), 24f, StrokeCap.Round)
                                 val h = Math.toRadians(units / 60.0 * 360.0)
-                                drawLine(Color(0xFFD50000), dial, dial + Offset((kotlin.math.sin(h) * sz.width * 0.18f).toFloat(), (-kotlin.math.cos(h) * sz.width * 0.18f).toFloat()), 22f, StrokeCap.Round)
-                                drawCircle(Color(0xFF222222), 30f, dial)
+                                drawLine(Color(0xFFD50000), dial, dial + Offset((kotlin.math.sin(h) * sz.width * 0.12f).toFloat(), (-kotlin.math.cos(h) * sz.width * 0.12f).toFloat()), 10f, StrokeCap.Round)
+                                drawCircle(Color(0xFF222222), 14f, dial)
                                 val running = ts != null && (ts.out || ts.elapsed > 0f)
-                                drawCircle(if (running) Color(0xFFFFEA00) else Color(0xFFB59B00), sz.width * 0.035f, p(0.273f, 0.37f))
+                                drawCircle(if (running) Color(0xFFFFEA00) else Color(0xFFB59B00), sz.width * 0.02f, p(0.273f, 0.37f))
                             }
                             lastTouch?.let { (tid, spot) ->
                                 if (tid == i.id && press > 0.01f && (i.kind == Kind.BSS || i.kind == Kind.BSTART || i.kind == Kind.BSTOP)) {
@@ -591,6 +614,7 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                             }
                             if (i.id in bad && i.kind != Kind.DUCT) drawRect(Color(0x66E53935), at, sz)
                             if (i.id == sel) drawRect(Color(0xFFE67E00), at, sz, style = Stroke(20f))
+                            drawContext.canvas.restore()
                         }
                         if (!wired) wires()
                         repeat(cab.panels) { n ->
@@ -613,7 +637,7 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                             if (!bench && door >= 0.5f) return@forEach
                             val left = cab.panelOf(i.x + i.w / 2f) * cab.step
                             // on the bench the face is shown above the part; on a door it is mirrored
-                            val fx = if (bench) i.x.toFloat() else left + (1 - (i.x - left - cab.width * 1.165f) / (cab.width * 0.538f)) * cab.width - i.w
+                            val fx = if (bench) i.x.toFloat() else left + (1 - (i.x - left - cab.width * 1.19f) / (cab.width * 0.87f)) * cab.width - i.w
                             val fy = if (bench) i.y - i.h - 15f else i.y.toFloat()
                             val swing = if (bench) 1f else 1 - door * 2
                             val hx = left + cab.width * 1.05f
@@ -657,18 +681,21 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                                 drawCircle(tones[k].copy(alpha = 0.85f), i.w * 0.1f * u, p)
                             }
                         }
-                        probe?.let { (id, name) ->
-                            cab.point(id, name)?.let { p ->
-                                val links = cab.allWires()
-                                val hot = links.indices.any { n ->
-                                    val l = links[n]
-                                    ((l.a == id && l.at == name) || (l.b == id && l.bt == name)) && result?.wireLabels?.get("w$n")?.isNotEmpty() == true
-                                }
-                                withTransform({ translate(p.x * u, p.y * u); rotate(-35f, Offset.Zero) }) {
-                                    val k = 80f * u / 1536f
-                                    drawImage(pictures.getValue("tester"), dstOffset = IntOffset((-55 * k).toInt(), (-45 * k).toInt()), dstSize = IntSize((1536 * k).toInt(), (1024 * k).toInt()))
-                                    if (hot) drawCircle(Color(0xDDFF5722), 70f, Offset(850 * k, 640 * k))
-                                }
+                        probeAt?.let { tip ->
+                            // lit only when the tip touches a screw that carries voltage
+                            val near = cab.items.flatMap { i -> cab.names(i).map { i.id to it } }
+                                .mapNotNull { k -> cab.point(k.first, k.second)?.let { k to kotlin.math.hypot(it.x - tip.x, it.y - tip.y) } }
+                                .filter { it.second < 7f }.minByOrNull { it.second }?.first
+                            val links = cab.allWires()
+                            val hot = near != null && links.indices.any { n ->
+                                val l = links[n]
+                                ((l.a == near.first && l.at == near.second) || (l.b == near.first && l.bt == near.second)) && result?.wireLabels?.get("w$n")?.isNotEmpty() == true
+                            }
+                            withTransform({ translate(tip.x * u, tip.y * u) }) {
+                                val k = 110f * u / 1050f
+                                drawImage(pictures.getValue("tester"), dstOffset = IntOffset((-31 * k).toInt(), (-60 * k).toInt()), dstSize = IntSize((700 * k).toInt(), (1050 * k).toInt()))
+                                if (!hot) drawRoundRect(Color(0xCC7A5A3A), Offset(342 * k, 534 * k), Size(48 * k, 61 * k), CornerRadius(20f))
+                                else drawCircle(Color(0x66FF6D00), 160f, Offset(362 * k, 556 * k))
                             }
                         }
                         touch?.let { (id, spot) ->
@@ -703,27 +730,9 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
                         shadowElevation = 4.dp,
                     ) {
                         Row {
-                            if (item.kind.isDevice || item.kind == Kind.MCCB || item.kind == Kind.GLAND || item.kind == Kind.RAIL || item.kind == Kind.DUCT) TextButton({ cab = cab.rotate(item.id) }) { Text("چرخش") }
-                            if (item.kind == Kind.GLAND) {
-                                TextButton({ cab = cab.cable(item.id, 3) }) { Text("کابل سه‌فاز") }
-                                TextButton({ cab = cab.cable(item.id, 1) }) { Text("تکفاز") }
-                            }
-                            TextButton({ cab = cab.cut(item.id) }) { Text("قطع سیم‌ها") }
-                            if (item.kind == Kind.TIMER) {
-                                fun set(d: Int) { cab = cab.copy(items = cab.items.map { if (it.id == item.id) it.copy(setting = (it.setting + d).coerceIn(1, 60)) else it }) }
-                                TextButton({ set(-10) }) { Text("−10") }
-                                TextButton({ set(-1) }) { Text("−1") }
-                                Text("${item.setting}" + if (cab.minutes(item.id)) " دقیقه" else " ثانیه", Modifier.padding(top = 12.dp))
-                                TextButton({ set(1) }) { Text("+1") }
-                                TextButton({ set(10) }) { Text("+10") }
-                            }
-                            if (item.kind == Kind.TERMINAL || item.kind == Kind.LAMP) TextButton({
-                                cab = cab.copy(items = cab.items.map { if (it.id == item.id) it.copy(tint = (it.tint + 1) % (if (it.kind == Kind.LAMP) lampColors.size else terminalColors.size)) else it })
-                            }) { Text("رنگ") }
-                            if (item.kind == Kind.RAIL || item.kind == Kind.DUCT) {
-                                TextButton({ cab = cab.resize(item.id, 25) }) { Text("بلندتر") }
-                                TextButton({ cab = cab.resize(item.id, -25) }) { Text("کوتاه‌تر") }
-                            }
+                            if (item.kind.isDevice || item.kind == Kind.MCCB || item.kind == Kind.GLAND || item.kind == Kind.RAIL || item.kind == Kind.DUCT)
+                                TextButton({ cab = cab.rotate(item.id) }) { Text("چرخش") }
+                            TextButton({ editing = true }) { Text("ویرایش") }
                             TextButton({ cab = cab.remove(item.id); sel = null }) { Text("حذف") }
                         }
                     }
@@ -731,9 +740,12 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
             }
         }
     }
+    LaunchedEffect(level) { if (level > 0 && lesson != null) speak(cab.hint(lesson, level)) }
+    LaunchedEffect(guide) { if (guide && lesson != null) speak("سلام، به این پروژه خوش اومدی. ${lesson.problem} هدفمون اینه که ${lesson.goal} رو یاد بگیریم. وقتی آماده شدی، سیم‌کشی رو شروع کن و آخرش ارزیابی رو بزن.") }
     if (level > 0 && lesson != null) AlertDialog(
         onDismissRequest = { level = 0 },
         confirmButton = { TextButton({ level = 0 }) { Text("خودم پیدا می‌کنم") } },
+        // the teacher also says it aloud
         dismissButton = { if (level < 3) TextButton({ level++; prefs.edit().putInt("hint_${lesson.name}", maxOf(level, prefs.getInt("hint_${lesson.name}", 0))).apply() }) { Text("راهنمایی بیشتر") } },
         title = { Text("استاد: راهنمایی $level از ۳") },
         text = { Text(cab.hint(lesson, level)) },
@@ -797,6 +809,43 @@ fun CabinetScreen(lesson: Lesson? = null, bench: Boolean = false, onBack: () -> 
             },
         )
     }
+    val target = cab.item(sel)
+    if (editing && target != null) AlertDialog(
+        onDismissRequest = { editing = false },
+        confirmButton = { TextButton({ editing = false }) { Text("تأیید") } },
+        title = { Text("ویرایش ${target.kind.title}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                fun change(f: (Item) -> Item) { cab = cab.copy(items = cab.items.map { if (it.id == target.id) f(it) else it }) }
+                when (target.kind) {
+                    Kind.TIMER -> {
+                        Text("زمان: ${target.setting}" + if (cab.minutes(target.id)) " دقیقه" else " ثانیه")
+                        Slider(target.setting.toFloat(), { v -> change { it.copy(setting = v.roundToInt()) } }, valueRange = 1f..60f)
+                        Text("برای دقیقه، پایهٔ SEL را به PH وصل کنید.", fontSize = 12.sp)
+                    }
+                    Kind.TERMINAL, Kind.LAMP -> {
+                        Text("رنگ را انتخاب کنید")
+                        Row(Modifier.horizontalScroll(rememberScrollState())) {
+                            (if (target.kind == Kind.LAMP) lampColors else terminalColors).forEachIndexed { n, color ->
+                                Box(Modifier.padding(4.dp).size(40.dp).background(color, androidx.compose.foundation.shape.CircleShape).clickable { change { it.copy(tint = n) } })
+                            }
+                        }
+                    }
+                    Kind.GLAND -> Row {
+                        TextButton({ cab = cab.cable(target.id, 3) }) { Text("کابل سه‌فاز") }
+                        TextButton({ cab = cab.cable(target.id, 1) }) { Text("کابل تکفاز") }
+                    }
+                    Kind.RAIL, Kind.DUCT -> Row {
+                        TextButton({ cab = cab.resize(target.id, 25) }) { Text("بلندتر") }
+                        TextButton({ cab = cab.resize(target.id, -25) }) { Text("کوتاه‌تر") }
+                    }
+                    else -> Text("برای این قطعه تنظیم دیگری لازم نیست.")
+                }
+                if (target.dead) TextButton({ change { it.copy(dead = false) } }) { Text("تعویض قطعهٔ معیوب") }
+                TextButton({ cab = cab.cut(target.id) }) { Text("قطع سیم‌های این قطعه") }
+            }
+        },
+    )
     if (settings) AlertDialog(
         onDismissRequest = { settings = false },
         confirmButton = { TextButton({ settings = false }) { Text("بستن") } },

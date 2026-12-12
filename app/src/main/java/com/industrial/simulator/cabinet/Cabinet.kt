@@ -7,14 +7,14 @@ enum class Kind(val title: String, val w: Int, val h: Int, private val px: Strin
     RAIL("ریل DIN", 300, 35), DUCT("داکت", 300, 40),
     MCB1("مینیاتوری ۱پل", 18, 85, "0,0,100,100", "1:50,10 2:50,90"),
     MCB3("مینیاتوری ۳پل", 54, 85, "0,0,100,100", "1:20,10 3:50,10 5:80,10 2:20,90 4:50,90 6:80,90"),
-    CONTACTOR("کنتاکتور", 45, 80, "188,36,1010,1250", "1:367,293 3:597,293 5:830,293 A1:296,464 13:903,464 A2:294,922 14:904,922 2:367,1115 4:598,1115 6:830,1115"),
-    AUX("کنتاکت کمکی", 36, 40, "172,62,1142,1122", "13:317,368 21:543,368 33:769,368 41:1000,368 14:317,885 22:543,885 34:769,885 42:1000,885"),
-    THERMAL("بی‌متال", 45, 66, "188,18,1090,1190", "97:330,835 98:540,835 95:750,835 96:955,835 2:385,1000 4:637,1000 6:890,1000"),
+    CONTACTOR("کنتاکتور", 52, 80, "188,36,1010,1250", "1:367,293 3:597,293 5:830,293 A1:296,464 13:903,464 A2:294,922 14:904,922 2:367,1115 4:598,1115 6:830,1115"),
+    AUX("کنتاکت کمکی", 32, 36, "172,62,1142,1122", "13:317,368 21:543,368 33:769,368 41:1000,368 14:317,885 22:543,885 34:769,885 42:1000,885"),
+    THERMAL("بی‌متال", 49, 66, "188,18,1090,1190", "97:330,835 98:540,835 95:750,835 96:955,835 2:385,1000 4:637,1000 6:890,1000"),
     TIMER("تایمر", 36, 82, "278,32,845,1330", "N:393,128 PH:505,128 SEL:616,128 18:393,1210 15:505,1210 16:616,1210"),
-    BLAMP("جعبه لامپ", 170, 120, "155,62,1385,935", "L1:373,272 N1:500,272 L2:710,272 N2:835,272 L3:1050,272 N3:1170,272"),
-    BSS("جعبه استپ/استارت", 230, 122, "20,98,1515,890", "11:160,315 12:226,315 13:303,315 14:371,315 21:497,315 22:562,315 23:640,315 24:707,315 31:833,315 32:897,315 33:975,315 34:1041,315 41:1170,315 42:1235,315 43:1312,315 44:1378,315"),
-    BSTART("جعبه استارت", 220, 125, "20,58,1515,905", "13:223,283 14:353,283 23:541,283 24:675,283 33:862,283 34:994,283 43:1182,283 44:1313,283"),
-    BSTOP("جعبه استپ", 220, 125, "20,58,1520,905", "11:222,283 12:355,283 21:540,283 22:676,283 31:862,283 32:996,283 41:1182,283 42:1316,283"),
+    BLAMP("جعبه لامپ", 100, 70, "155,62,1385,935", "L1:373,272 N1:500,272 L2:710,272 N2:835,272 L3:1050,272 N3:1170,272"),
+    BSS("جعبه استپ/استارت", 130, 70, "20,98,1515,890", "11:160,315 12:226,315 13:303,315 14:371,315 21:497,315 22:562,315 23:640,315 24:707,315 31:833,315 32:897,315 33:975,315 34:1041,315 41:1170,315 42:1235,315 43:1312,315 44:1378,315"),
+    BSTART("جعبه استارت", 120, 68, "20,58,1515,905", "13:223,283 14:353,283 23:541,283 24:675,283 33:862,283 34:994,283 43:1182,283 44:1313,283"),
+    BSTOP("جعبه استپ", 120, 68, "20,58,1520,905", "11:222,283 12:355,283 21:540,283 22:676,283 31:862,283 32:996,283 41:1182,283 42:1316,283"),
     MOTOR("موتور سه‌فاز", 200, 236, "0,0,300,354", "U:112,22 V:152,18 W:192,22 PE:282,222"),
     PROBE("فازمتر", 10, 10),
     TERMINAL("ترمینال", 11, 50, "240,12,787,1520", "a:512,345 b:512,1145"),
@@ -55,12 +55,18 @@ data class Item(
     val tint: Int = 0,
     /** Timer: the time set on the dial (seconds, or minutes when SELECT is tied to PH). */
     val setting: Int = 10,
+    /** Duct on a door is slimmer; the motor on a bench is half size. */
+    val slim: Boolean = false,
+    /** Faulty part (troubleshooting): behaves as if it were disconnected. */
+    val dead: Boolean = false,
     /** Cable only: extra quarter turns. */
     val turn: Int = 0,
 ) {
-    private val span get() = if (kind == Kind.RAIL || kind == Kind.DUCT) length else kind.w
-    val w get() = if (vertical) kind.h else span
-    val h get() = if (vertical) span else kind.h
+    val f get() = if (slim && kind == Kind.MOTOR) 0.5f else 1f
+    private val thick get() = if (kind == Kind.DUCT && slim) 25 else (kind.h * f).toInt()
+    private val span get() = if (kind == Kind.RAIL || kind == Kind.DUCT) length else (kind.w * f).toInt()
+    val w get() = if (vertical) thick else span
+    val h get() = if (vertical) span else thick
     fun near(o: Item, gap: Int) = x < o.x + o.w + gap && o.x < x + w + gap && y < o.y + o.h + gap && o.y < y + h + gap
 }
 
@@ -75,6 +81,7 @@ data class Cabinet(
     /** Open work bench instead of an enclosure: rails only, no ducts. */
     val bench: Boolean = false,
 ) {
+    fun onDoor(cx: Float) = cx - panelOf(cx) * step > width * 1.13f
     fun item(id: Int?) = items.firstOrNull { it.id == id }
     /** Panels stand side by side; items use one shared millimetre coordinate system. */
     val step get() = width * 11 / 5
@@ -209,10 +216,10 @@ data class Cabinet(
         if (kind == Kind.GLAND) return copy(items = items + Item(id, kind, left + 60 + 40 * (n % 7), height - 40, cable = 1))
         // the motor stands on the floor beside the enclosure, or on the bench top
         if (kind == Kind.MOTOR) return copy(items = items + Item(id, kind,
-            if (bench) left + 60 + 230 * n else -260 - 250 * n,
-            if (bench) height + 50 - 236 else (height * 1.1f).toInt() + 20 - 236))
+            if (bench) left + 60 + 120 * n else -260 - 250 * n,
+            if (bench) height + 50 - 118 else (height * 1.1f).toInt() + 20 - 236, slim = bench))
         // lamps and meters start on the inner face of the open door
-        if (kind.isDoor) return copy(items = items + Item(id, kind, left + width * 6 / 5 + 70 * (n % 2), 60 + 110 * (n / 2)))
+        if (kind.isDoor) return copy(items = items + Item(id, kind, left + width * 13 / 10 + 100 * (n % 2), 60 + 110 * (n / 2)))
         if (!kind.isDevice) return copy(items = items + Item(id, kind, left + 30, 40 + 120 * items.count { it.kind == kind && panelOf(it) == panel }, minOf(kind.w, width - 60)))
         for (r in items.filter { it.kind == Kind.RAIL }.filter { panelOf(it) == panel || it.id == preferred }.sortedBy { it.id != preferred }) {
             val start = if (r.vertical) r.y else r.x
@@ -227,7 +234,7 @@ data class Cabinet(
     fun move(id: Int, x: Int, y: Int): Cabinet {
         val i = item(id) ?: return this
         if (i.kind.isAccessory) return copy(items = items.map { if (it.id == id) it.copy(x = x, y = y, host = null) else it })
-        if (!i.kind.isDevice) return replace(i.copy(x = x, y = y))
+        if (!i.kind.isDevice) return replace(i.copy(x = x, y = y, slim = i.kind == Kind.DUCT && onDoor(x + i.w / 2f)))
         val cx = x + i.w / 2
         val cy = y + i.h / 2
         val r = items.firstOrNull {

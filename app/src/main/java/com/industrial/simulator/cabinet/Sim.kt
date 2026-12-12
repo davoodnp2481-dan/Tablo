@@ -60,7 +60,7 @@ fun Cabinet.toProject(stopped: Set<Int> = emptySet()): Project {
         }
     }
     val wires = allWires().mapIndexedNotNull { n, l ->
-        if (l.broken) return@mapIndexedNotNull null
+        if (l.broken || item(l.a)?.dead == true || item(l.b)?.dead == true) return@mapIndexedNotNull null
         Wire("w$n", end(l.a, l.at) ?: return@mapIndexedNotNull null, end(l.b, l.bt) ?: return@mapIndexedNotNull null)
     }.toMutableList()
     // the thermal relay's blades sit inside contactor terminals 2, 4, 6

@@ -39,8 +39,8 @@ enum class Lesson(val title: String, val problem: String, val goal: String, val 
         repeat(count) { n ->
             val x = 60 + 90 * n
             val k = put(Kind.CONTACTOR, x, 277, rail = low)
-            if (this == THERMAL) put(Kind.THERMAL, x, 341, host = k)
-            if (this == INTERLOCK) put(Kind.AUX, x + 4, 300, host = k)
+            if (this == THERMAL) put(Kind.THERMAL, x + 1, 341, host = k)
+            if (this == INTERLOCK) put(Kind.AUX, x + 10, 300, host = k)
         }
         put(Kind.STOP, 255, 265)
         put(Kind.START, 320, 265)
@@ -127,42 +127,28 @@ fun Cabinet.assess(lesson: Lesson): List<Check> {
     return checks
 }
 
-/** Hides an open circuit in one wire: only wires whose break really changes the behaviour qualify. */
+/** Hides one random fault: an open wire or a dead part. Different every time; only faults the engine proves are used. */
 fun Cabinet.injectFault(lesson: Lesson): Cabinet? {
     if (assess(lesson).any { !it.passed }) return null
-    return wires.indices.shuffled().asSequence()
-        .map { n -> copy(wires = wires.mapIndexed { i, l -> if (i == n) l.copy(broken = true) else l }) }
-        .firstOrNull { c -> c.assess(lesson).any { !it.passed } }
+    val parts = wires.flatMap { listOf(it.a, it.b) }.toSet()
+    val faults = wires.indices.map { n -> copy(wires = wires.mapIndexed { i, l -> if (i == n) l.copy(broken = true) else l }) } +
+        items.filter { it.id in parts && it.kind in listOf(Kind.CONTACTOR, Kind.START, Kind.STOP, Kind.MCB1, Kind.MCB3, Kind.THERMAL, Kind.AUX) }
+            .map { p -> copy(items = items.map { if (it.id == p.id) it.copy(dead = true) else it }) }
+    return faults.shuffled().firstOrNull { it.assess(lesson).any { c -> !c.passed } }
 }
 
-/** Offline, rule-based tutor. It only speaks about the fault the engine can prove. */
+/** Offline tutor in plain spoken Persian. It only speaks about a fault the engine can prove. */
 fun Cabinet.hint(lesson: Lesson, level: Int): String {
-    val bad = wires.firstOrNull { it.broken } ?: return "خطای پنهانی در مدار نیست."
-    val symptom = assess(lesson).firstOrNull { !it.passed }?.title ?: "رفتار مدار را آزمایش کنید"
-    fun end(id: Int, n: String) = "${item(id)?.kind?.title} (ترمینال $n)"
+    val dead = items.firstOrNull { it.dead }
+    val bad = wires.firstOrNull { it.broken }
+    if (dead == null && bad == null) return "الان خطای پنهانی توی مدار نیست."
+    val symptom = assess(lesson).firstOrNull { !it.passed }?.title ?: "رفتار مدار"
+    fun end(id: Int, n: String) = "${item(id)?.kind?.title} روی ترمینال $n"
     return when (level) {
-        1 -> "علامت خطا: این مورد برقرار نیست: «$symptom».\nشبیه‌سازی را اجرا کنید و از کابل شروع کنید؛ ببینید هالهٔ زرد برق تا کجا ادامه دارد."
-        2 -> "بخش مشکل‌دار: سیم‌های ${end(bad.a, bad.at)} را بررسی کنید."
-        else -> "سیم بین ${end(bad.a, bad.at)} و ${end(bad.b, bad.bt)} قطع شده است. آن را لمس کنید و «تعویض سیم» را بزنید."
-    }
-}
-
-/** Competency report built only from what the engine and layout checks measured. */
-fun report(lesson: Lesson, checks: List<Check>, hint: Int, wrong: Int): String {
-    fun layout(c: Check) = c.title.startsWith("جانمایی") || c.title.startsWith("همهٔ سیم")
-    val groups = listOf(
-        "منطق و عملکرد مدار" to checks.filter { !layout(it) && !it.title.startsWith("ایمنی") },
-        "ایمنی" to checks.filter { it.title.startsWith("ایمنی") },
-        "جانمایی و سیم‌کشی" to checks.filter { layout(it) },
-    )
-    val score = maxOf(0, checks.count { it.passed } * 100 / maxOf(1, checks.size) - 5 * maxOf(0, hint - 1) - 3 * wrong)
-    val competent = checks.isNotEmpty() && checks.all { it.passed }
-    return buildString {
-        appendLine("پروژه: ${lesson.title}")
-        appendLine("نمره: $score از ۱۰۰")
-        appendLine("وضعیت: ${if (competent) "شایسته" else "نیازمند تمرین بیشتر"}")
-        groups.forEach { (name, list) -> appendLine("$name: ${list.count { it.passed }} از ${list.size}") }
-        appendLine("بالاترین سطح راهنمایی: $hint")
-        append("تعویض سیم سالم: $wrong")
+        1 -> "ببین، مدار یه مشکلی داره. این مورد برقرار نیست: $symptom.\nپیشنهاد می‌کنم شبیه‌سازی رو روشن کنی و نگاه کنی برق از کابل تا کجا میاد. هرجا نور زرد تموم شد، همون‌جا رو دقیق‌تر بررسی کن."
+        2 -> if (dead != null) "به نظر میاد مشکل از خود ${dead.kind.title} باشه. سیم‌هاش سالمن، ولی قطعه درست کار نمی‌کنه. یه بار دقیق‌تر امتحانش کن."
+             else "مشکل نزدیک ${end(bad!!.a, bad.at)} هست. سیم‌هایی که به اونجا وصلن رو یکی‌یکی بررسی کن."
+        else -> if (dead != null) "قطعهٔ معیوب ${dead.kind.title} هست. اون رو انتخاب کن، ویرایش رو بزن و تعویض قطعه رو انتخاب کن. بعد دوباره مدار رو امتحان کن."
+             else "سیم بین ${end(bad!!.a, bad.at)} و ${end(bad.b, bad.bt)} قطع شده. روی همون سیم بزن، تعویض سیم رو انتخاب کن و دوباره مدار رو امتحان کن."
     }
 }

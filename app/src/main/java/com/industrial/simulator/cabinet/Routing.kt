@@ -165,7 +165,7 @@ fun Cabinet.layout(): List<List<P>?> {
     fun door(w: Link): List<P>? {
         val a = item(w.a) ?: return null
         val b = item(w.b) ?: return null
-        if (bench || (!a.kind.isDoor && !b.kind.isDoor)) return null
+        if (bench || (!a.kind.isDoor && !b.kind.isDoor) || items.any { it.kind == Kind.DUCT && onDoor(it.x + it.w / 2f) }) return null
         val pa = point(w.a, w.at) ?: return null
         val pb = point(w.b, w.bt) ?: return null
         val trunk = height / 2f
